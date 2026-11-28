@@ -13,9 +13,9 @@ Lunar is a lightweight, cross-platform, extensible EPUB reader with native rende
 
 ### Download from Releases
 
-Go to the [Releases](https://github.com/Umbrae-Labs/lunar/releases/latest) page and download the latest installer.
+Go to the [Releases](https://github.com/umbrae-lab/lunar/releases/latest) page and download the latest installer.
 
-You can also download the latest prerelease from [Releases](https://github.com/Umbrae-Labs/lunar/releases) to try the latest features. Each nightly provides a standalone Nightly APK and a Develop APK that requires an Expo development server.
+You can also download the latest prerelease from [Releases](https://github.com/umbrae-lab/lunar/releases) to try the latest features. Each nightly provides a standalone Nightly APK and a Develop APK that requires an Expo development server.
 
 ## Plugins
 

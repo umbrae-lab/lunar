@@ -22,7 +22,7 @@ In Lunar, open **Settings → Plugin settings**, turn on **Developer mode**, and
 Coding agents can learn the SDK and CLI from the `lunar-plugin` skill:
 
 ```sh
-npx skills add Umbrae-Labs/lunar --skill lunar-plugin
+npx skills add umbrae-lab/lunar --skill lunar-plugin
 ```
 
 ## Publishing a GitHub release

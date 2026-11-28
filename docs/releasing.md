@@ -140,7 +140,7 @@ pnpm android
 
 冒烟测试把两个 tarball 安装到全新目录，执行 `init`、类型检查、`validate` 与 `pack`，并核对产物只引用宿主模块。发布任务不检出仓库、不安装依赖，只下载已验证的 tarball，先发布 SDK 再发布 CLI；已存在的版本跳过，失败后可重新执行。随后创建 `plugin-sdk-vX.Y.Z` GitHub Release 并附上 tarball。该标签前缀不匹配应用的 `vX.Y.Z` 比较规则，Release 也不设为 Latest，应用发布不受影响。
 
-发布使用 npm Trusted Publishing，不保存 npm 令牌。两个包在 npmjs.com 的 Trusted Publisher 均登记仓库 `Umbrae-Labs/lunar`、工作流 `plugin-sdk-release.yml` 与环境 `npm`；GitHub 仓库需要创建同名 Environment。Trusted Publishing 要求 npm 11.5.1 及以上，工作流使用 Node.js 24 并在发布前检查。[npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers)
+发布使用 npm Trusted Publishing，不保存 npm 令牌。两个包在 npmjs.com 的 Trusted Publisher 均登记仓库 `umbrae-lab/lunar`、工作流 `plugin-sdk-release.yml` 与环境 `npm`；GitHub 仓库需要创建同名 Environment。Trusted Publishing 要求 npm 11.5.1 及以上，工作流使用 Node.js 24 并在发布前检查。[npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers)
 
 模块名由 `@lunar/plugin-sdk` 改为 `@umbrae-labs/lunar-plugin-sdk` 之后，SDK 0.1.2 及更早的宿主无法加载新插件。宿主继续注册旧模块名以加载已安装的插件；CLI 拒绝仍然匹配 0.1.0–0.1.2 的 `sdk` 范围，旧版本应用在安装阶段即可拒绝新插件。
 

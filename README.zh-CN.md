@@ -13,9 +13,9 @@ Lunar 是一款轻量、跨平台、可扩展的原生渲染 EPUB 阅读器。
 
 ### 从 Releases 下载
 
-前往 [Releases](https://github.com/Umbrae-Labs/lunar/releases/latest) 页面下载最新安装包。
+前往 [Releases](https://github.com/umbrae-lab/lunar/releases/latest) 页面下载最新安装包。
 
-你也可以从 [Releases](https://github.com/Umbrae-Labs/lunar/releases) 下载最新的预发布版本（Prerelease）来体验新特性。每个 Nightly 构建均提供可独立安装的 Nightly APK，以及需要连接 Expo 开发服务器的 Develop APK。
+你也可以从 [Releases](https://github.com/umbrae-lab/lunar/releases) 下载最新的预发布版本（Prerelease）来体验新特性。每个 Nightly 构建均提供可独立安装的 Nightly APK，以及需要连接 Expo 开发服务器的 Develop APK。
 
 ## 插件
 

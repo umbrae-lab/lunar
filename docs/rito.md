@@ -4,7 +4,7 @@
 
 ## 仓库职责
 
-[MUST] Rito 协作涉及四个仓库，依赖方向固定为单向：`Ringyuki/Rito` → `Saramanda9988/Rito` → `Umbrae-Labs/rito-rn` → Lunar。下游仓库不得成为上游仓库的构建输入。
+[MUST] Rito 协作涉及四个仓库，依赖方向固定为单向：`Ringyuki/Rito` → `Saramanda9988/Rito` → `umbrae-lab/rito-rn` → Lunar。下游仓库不得成为上游仓库的构建输入。
 
 [MUST] `Ringyuki/Rito` 是内核的唯一上游。fork `Saramanda9988/Rito` 的 `dev` 与 `master` 是上游同名分支的镜像，只以快进方式同步，不承载任何 fork 提交。
 

@@ -32,7 +32,7 @@ export function AboutScreen() {
 
   const handleOpenRepository = async () => {
     try {
-      await Linking.openURL('https://github.com/Umbrae-Labs/lunar');
+      await Linking.openURL('https://github.com/umbrae-lab/lunar');
     } catch {
       toast.show({
         variant: 'danger',
