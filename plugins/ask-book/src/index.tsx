@@ -1,6 +1,6 @@
 import { definePlugin, type SlotProps } from '@umbrae-labs/lunar-plugin-sdk';
 import { EmptyState } from '@umbrae-labs/lunar-plugin-sdk/ui';
-import { useLayoutEffect, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 
 import { AskBookPanel } from './panel';
 
@@ -30,8 +30,17 @@ export default definePlugin({
 
     function PassagePanel({ isOpen }: SlotProps) {
       const passage = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+      const openedPassage = useRef<Passage | undefined>(undefined);
       useLayoutEffect(() => {
-        if (isOpen === false && getSnapshot() === passage) setSelection(undefined);
+        if (isOpen !== false) {
+          openedPassage.current = passage;
+          return;
+        }
+        // The portal can deliver the new visibility after the selection store
+        // has already published the next passage.
+        const previous = openedPassage.current;
+        openedPassage.current = undefined;
+        if (previous && getSnapshot() === previous) setSelection(undefined);
       }, [isOpen, passage]);
 
       if (isOpen === false) return null;

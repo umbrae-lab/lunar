@@ -73,6 +73,20 @@ describe('askBook', () => {
     await expect(askBook({ stream }, input)).resolves.toBeUndefined();
   });
 
+  it('completes after the terminal event while the provider keeps the connection open', async () => {
+    const input = request();
+    const waitForMoreData = vi.fn(() => new Promise<never>(() => undefined));
+    const stream: NetworkAPI['stream'] = async ({ onResponse, onText }) => {
+      onResponse?.({ status: 200, headers: {} });
+      onText(data('answer'));
+      onText('data: [DONE]\n\n');
+      return waitForMoreData();
+    };
+    await expect(askBook({ stream }, input)).resolves.toBeUndefined();
+    expect(input.onText).toHaveBeenCalledExactlyOnceWith('answer');
+    expect(waitForMoreData).not.toHaveBeenCalled();
+  });
+
   it('preserves earlier deltas when the provider ends before completing', async () => {
     const input = request();
     const stream = streaming([data('partial')]);
