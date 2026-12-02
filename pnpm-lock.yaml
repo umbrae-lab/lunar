@@ -312,6 +312,24 @@ importers:
         specifier: 3.2.4
         version: 3.2.4(@types/node@22.20.2)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@8.1.1)(terser@5.50.0)(yaml@2.9.0)
 
+  plugins/ask-book:
+    devDependencies:
+      '@types/react':
+        specifier: ~19.2.2
+        version: 19.2.18
+      '@umbrae-labs/lunar-plugin-cli':
+        specifier: workspace:*
+        version: link:../../packages/plugin-cli
+      '@umbrae-labs/lunar-plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      typescript:
+        specifier: ~6.0.3
+        version: 6.0.3
+      vitest:
+        specifier: 3.2.4
+        version: 3.2.4(@types/node@22.20.2)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@8.1.1)(terser@5.50.0)(yaml@2.9.0)
+
   plugins/lnovel:
     dependencies:
       '@epubook/bundler':

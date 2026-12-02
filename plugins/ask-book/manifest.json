@@ -1,0 +1,46 @@
+{
+  "manifestVersion": 1,
+  "id": "moe.lunar.ask-book",
+  "name": "%name%",
+  "version": "0.1.0",
+  "sdk": "^0.1.8",
+  "trust": "full",
+  "main": "main.js",
+  "description": "%description%",
+  "author": "Lunar",
+  "license": "AGPL-3.0-only",
+  "icon": "sparkles",
+  "defaultLocale": "zh-CN",
+  "dataVersion": 1,
+  "activationEvents": ["onReaderOpen"],
+  "permissions": [
+    { "name": "reader.selection.read", "reason": "%permission.selection%" },
+    { "name": "reader.events", "reason": "%permission.events%" },
+    { "name": "network", "reason": "%permission.network%" }
+  ],
+  "contributes": {
+    "slots": {
+      "reader.panel": [{ "id": "ask", "title": "%name%", "icon": "sparkles" }]
+    },
+    "settings": [
+      {
+        "key": "model",
+        "type": "string",
+        "title": "%model.title%",
+        "description": "%model.description%",
+        "default": "gpt-4.1-mini",
+        "maxLength": 120
+      }
+    ],
+    "credentials": [
+      {
+        "id": "provider",
+        "title": "%provider.title%",
+        "description": "%provider.description%",
+        "header": "Authorization",
+        "prefix": "Bearer ",
+        "baseUrl": "https://api.openai.com/v1"
+      }
+    ]
+  }
+}
