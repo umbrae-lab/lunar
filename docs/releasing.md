@@ -144,6 +144,69 @@ pnpm android
 
 模块名由 `@lunar/plugin-sdk` 改为 `@umbrae-labs/lunar-plugin-sdk` 之后，SDK 0.1.2 及更早的宿主无法加载新插件。宿主继续注册旧模块名以加载已安装的插件；CLI 拒绝仍然匹配 0.1.0–0.1.2 的 `sdk` 范围，旧版本应用在安装阶段即可拒绝新插件。
 
+## 官方插件
+
+`.github/workflows/official-plugins.yml` 发布仓库 `plugins/` 下的官方插件，只能通过 **Actions → Official plugins → Run workflow** 手动触发，默认模式为 `dry-run`。插件清单写在工作流的 `OFFICIAL_PLUGINS` 中，当前为 `wenku8 lnovel ask-book google-drive`。任一目录缺失、`manifest.json` 与 `package.json` 版本不一致或插件 ID 重复时，工作流在安装依赖前失败并列出全部问题，因此需要先合入对应插件的 PR 再运行。新增官方插件时，在合入插件目录的同一 PR 中把目录名加入清单。
+
+| 模式               | 分支     | 签名密钥 | 产物                                   | Release            |
+| ------------------ | -------- | -------- | -------------------------------------- | ------------------ |
+| `dry-run`          | 任意分支 | 不使用   | 未签名包、`SHA256SUMS.txt`             | 不创建             |
+| `signed-candidate` | `main`   | 使用     | 未签名产物，加签名包、合并后的市场索引 | 不创建             |
+| `publish`          | `main`   | 使用     | 同 `signed-candidate`                  | 有新增或更新时创建 |
+
+各模式都先由 `verify` 任务执行插件自身的 `check`（类型检查、测试与 `lunar-plugin validate`），打包未签名的 `.lunar-plugin`，并在运行摘要中列出插件 ID、版本、与线上市场的对比、大小和 SHA-256。该任务不接触任何密钥。签名由独立的 `sign` 任务完成：安装依赖时禁用生命周期脚本，不运行测试，密钥只写入运行器临时目录并在步骤结束时删除。`publish` 任务只下载签名产物，不检出仓库，也不持有密钥。签名与发布共用 `official-plugins-market` 并发队列，不会并行改写市场；`dry-run` 只在各自分支内排队。
+
+### 首次配置
+
+在 GitHub 的 **Settings → Environments** 创建 `official-plugin-signing`，部署分支限制为 `main`，建议同时开启 Required reviewers，让每次签名都经过人工批准。在该环境中配置两个 Secret，内容均为 Ed25519 PKCS#8 PEM：
+
+- `LUNAR_OFFICIAL_PLUGIN_SIGNING_KEY`：官方插件的作者密钥，写入包签名与市场条目的 `publisherKey`。市场已收录的插件必须沿用同一把作者密钥，更换密钥会被工作流拒绝。首次可用 `pnpm --filter @umbrae-labs/lunar-plugin-cli exec node bin/lunar-plugin.mjs keygen author.pem` 生成，私钥保存在受控存储中，并记录输出的密钥 ID。
+- `LUNAR_MARKET_SIGNING_KEY`：市场索引签名密钥，公钥必须与仓库 `config/config.json` 的 `publicKey` 一致。两把密钥相同或市场密钥不匹配时，签名任务在打包前失败。
+
+仓库变量 `EXPO_PUBLIC_PLUGIN_MARKET_CONFIG_URL` 可选。配置后，工作流会把 `config/index.json` 与线上索引比对；`dry-run` 中不一致只给出警告，签名模式下直接失败，避免基于过期的市场内容签名。旧流程中的 `official-plugin-dry-run` 环境已不再需要。
+
+### 发布步骤
+
+1. 在插件 PR 中同步递增 `manifest.json` 与 `package.json` 的 `version`。
+2. 在该分支以 `dry-run` 运行。查看运行摘要中的版本与市场对比；`same version as the market` 表示该版本已上架，如果代码有改动，需要先递增版本。需要实机验证时，下载 `official-plugins-unsigned-*` 产物，在客户端开发模式中安装未签名包。
+3. 合入 `main` 后可先以 `signed-candidate` 运行，核对签名包和市场索引；需要直接发布时以 `publish` 运行。签名任务等待环境审批后执行。
+4. `publish` 在当前提交创建 `official-plugins-<commit>` 草稿 Release，只上传新增或更新的包和 `SHA256SUMS.txt`，下载附件逐字节核对后再公开。插件 Release 不设为 Latest，不影响应用的版本选择。没有任何插件变化时跳过发布。
+5. Release 公开后，下载 `official-plugins-signed-*` 产物，用其中的 `market/index.json` 替换仓库的 `config/index.json` 并提交 PR。该索引已包含市场原有的全部条目，无需手工合并。`config/config.json` 保持不变。
+6. 市场站点更新后，在客户端刷新插件市场，确认本次插件可以安装或更新、其他条目仍然显示。
+
+`signed-candidate` 产物中的条目同样指向 `official-plugins-<commit>` Release，在该 Release 公开前部署其索引会导致安装失败，因此只把 `publish` 运行的索引提交到 `config/`。
+
+签名产物的结构如下：
+
+```text
+packages/            本次全部签名包
+release/             新增或更新的包与 SHA256SUMS.txt，即 Release 附件
+release-notes.md     Release 说明
+market/entries/      合并后的完整市场条目
+market/index.json    市场签名的完整索引
+```
+
+### 版本规则
+
+工作流以 `config/index.json` 为基准，先用 `config/config.json` 的公钥验证签名，再逐个比较插件：
+
+| 情况                   | 处理                   |
+| ---------------------- | ---------------------- |
+| 市场中没有该插件       | 新增条目并上传包       |
+| 版本高于市场           | 替换条目并上传包       |
+| 版本与摘要都与市场相同 | 保留原条目，不重复上传 |
+| 版本相同但包内容不同   | 失败，需要递增版本     |
+| 版本低于市场           | 失败                   |
+| 作者公钥与市场条目不同 | 失败                   |
+
+非官方插件的条目原样保留。打包结果可复现，同一提交重新完整运行会得到字节一致的签名包，单独重跑 `publish` 任务则沿用原签名产物；已存在的 Release 附件与产物不一致时，发布失败而不是覆盖。
+
+### 回滚
+
+回滚市场时，把 `config/index.json` 恢复为上一版本并重新部署站点，客户端不再看到新版本。已公开且仍被历史索引引用的 Release 不要删除，否则已上架的条目会无法下载。插件本身有问题时，修复后递增版本重新发布；不要以同一版本替换包。
+
+插件签名、市场条目和站点配置的细节见 [插件 SDK 发布说明](../packages/plugin-sdk/README.md)。
+
 ## R8 编译内存
 
 `Java heap space` 表示 Java 堆耗尽。针对 CNB 的 16 核、32 GiB 容器，`scripts/build-android.sh` 默认设置 Gradle 堆上限为 8192 MiB、Metaspace 上限为 1024 MiB，Kotlin 独立堆上限为 2048 MiB、Metaspace 上限为 512 MiB。Gradle worker 上限为 4，项目并行执行开启，兼顾编译速度和内存余量。worker 数量仅约束 Gradle 任务调度，R8 内部仍可使用多线程。R8 压缩和资源裁剪继续启用。

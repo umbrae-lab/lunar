@@ -1,0 +1,217 @@
+name: Official plugins
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: dry-run checks and packs unsigned packages on any branch; signed-candidate also signs them and the merged market index; publish also creates the GitHub Release (main only)
+        type: choice
+        options: [dry-run, signed-candidate, publish]
+        default: dry-run
+
+permissions:
+  contents: read
+
+# Signing and publishing share one queue for the market; dry runs only queue per branch.
+concurrency:
+  group: official-plugins-${{ inputs.mode == 'dry-run' && github.ref || 'market' }}
+  cancel-in-progress: false
+
+env:
+  OFFICIAL_PLUGINS: wenku8 lnovel ask-book google-drive
+  MODE: ${{ inputs.mode }}
+
+jobs:
+  # Runs the plugins' own checks without any signing secret.
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check the branch
+        run: |
+          if [[ "$MODE" != dry-run && "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::$MODE runs only on main. Use dry-run on other branches."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check plugin directories and versions
+        run: node scripts/official-plugins.mjs plan $OFFICIAL_PLUGINS
+      - uses: pnpm/action-setup@v4
+      - name: Install the plugins and the plugin CLI
+        run: |
+          filters=()
+          for name in $OFFICIAL_PLUGINS; do filters+=(--filter "{./plugins/$name}..."); done
+          pnpm install --frozen-lockfile --ignore-scripts "${filters[@]}"
+      - name: Check official plugins
+        run: |
+          filters=()
+          for name in $OFFICIAL_PLUGINS; do filters+=(--filter "./plugins/$name"); done
+          pnpm "${filters[@]}" --fail-if-no-match run check
+      - name: Pack unsigned packages
+        env:
+          MARKET_CONFIG_URL: ${{ vars.EXPO_PUBLIC_PLUGIN_MARKET_CONFIG_URL }}
+        run: |
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/artifacts/official-plugins"
+          mkdir -p "$out/packages"
+          while IFS=$'\t' read -r name id version asset; do
+            node packages/plugin-cli/bin/lunar-plugin.mjs pack "plugins/$name"
+            cp "plugins/$name/dist/$asset" "$out/packages/"
+          done < <(node scripts/official-plugins.mjs plan $OFFICIAL_PLUGINS)
+          (cd "$out/packages" && sha256sum -- *.lunar-plugin > ../SHA256SUMS.txt)
+          options=(--packages "$out/packages")
+          if [[ -n "${MARKET_CONFIG_URL:-}" ]]; then options+=(--live "$MARKET_CONFIG_URL"); fi
+          if [[ "$MODE" != dry-run ]]; then options+=(--strict); fi
+          node scripts/official-plugins.mjs report "${options[@]}" $OFFICIAL_PLUGINS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: official-plugins-unsigned-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/official-plugins
+          if-no-files-found: error
+          retention-days: 7
+
+  # Only the plugin CLI runs next to the keys: no tests and no install scripts.
+  sign:
+    needs: verify
+    if: inputs.mode != 'dry-run' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: official-plugin-signing
+    outputs:
+      tag: ${{ steps.target.outputs.tag }}
+      artifact: ${{ steps.target.outputs.artifact }}
+      changed: ${{ steps.sign.outputs.changed }}
+    steps:
+      - name: Name the release and the artifact
+        id: target
+        run: |
+          echo "tag=official-plugins-$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          echo "artifact=official-plugins-signed-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+      - name: Install the plugins and the plugin CLI
+        run: |
+          filters=()
+          for name in $OFFICIAL_PLUGINS; do filters+=(--filter "{./plugins/$name}..."); done
+          pnpm install --frozen-lockfile --ignore-scripts "${filters[@]}"
+      - name: Sign packages, market entries and the merged market index
+        id: sign
+        env:
+          RELEASE_TAG: ${{ steps.target.outputs.tag }}
+          AUTHOR_SIGNING_KEY: ${{ secrets.LUNAR_OFFICIAL_PLUGIN_SIGNING_KEY }}
+          MARKET_SIGNING_KEY: ${{ secrets.LUNAR_MARKET_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$AUTHOR_SIGNING_KEY" || -z "$MARKET_SIGNING_KEY" ]]; then
+            echo '::error::Set LUNAR_OFFICIAL_PLUGIN_SIGNING_KEY and LUNAR_MARKET_SIGNING_KEY in the official-plugin-signing environment.'
+            exit 1
+          fi
+          keys="$RUNNER_TEMP/official-plugin-keys"
+          mkdir -m 700 "$keys"
+          trap 'rm -rf "$keys"' EXIT
+          printf '%s\n' "$AUTHOR_SIGNING_KEY" > "$keys/author.pem"
+          printf '%s\n' "$MARKET_SIGNING_KEY" > "$keys/market.pem"
+          unset AUTHOR_SIGNING_KEY MARKET_SIGNING_KEY
+          node scripts/official-plugins.mjs keys "$keys/author.pem" "$keys/market.pem"
+
+          cli=(node packages/plugin-cli/bin/lunar-plugin.mjs)
+          out="$GITHUB_WORKSPACE/artifacts/official-plugins"
+          entries="$RUNNER_TEMP/official-plugin-entries"
+          mkdir -p "$out/packages" "$entries"
+          while IFS=$'\t' read -r name id version asset; do
+            "${cli[@]}" pack "plugins/$name" --key "$keys/author.pem"
+            cp "plugins/$name/dist/$asset" "$out/packages/"
+            "${cli[@]}" market-entry "$out/packages/$asset" --key "$keys/author.pem" --out "$entries/$id.json" \
+              --url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/$asset"
+          done < <(node scripts/official-plugins.mjs plan $OFFICIAL_PLUGINS)
+
+          node scripts/official-plugins.mjs merge --packages "$out/packages" --entries "$entries" \
+            --out "$out/market/entries" --release "$out/release" --notes "$out/release-notes.md" $OFFICIAL_PLUGINS
+          "${cli[@]}" market-index "$out"/market/entries/*.json --key "$keys/market.pem" --out "$out/market/index.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.target.outputs.artifact }}
+          path: artifacts/official-plugins
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: sign
+    if: inputs.mode == 'publish' && github.ref == 'refs/heads/main' && needs.sign.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.sign.outputs.artifact }}
+          path: artifacts
+      - name: Publish the signed packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.sign.outputs.tag }}
+          ARTIFACT: ${{ needs.sign.outputs.artifact }}
+        run: |
+          set -euo pipefail
+          if tag_result=$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --silent 2>&1); then
+            tagged_commit=$(gh api "repos/$GH_REPO/commits/tags/$RELEASE_TAG" --jq .sha)
+            if [[ "$tagged_commit" != "$GITHUB_SHA" ]]; then
+              echo "::error::$RELEASE_TAG already points to $tagged_commit."
+              exit 1
+            fi
+          elif [[ "$tag_result" != *'(HTTP 404)'* ]]; then
+            printf '%s\n' "$tag_result" >&2
+            exit 1
+          fi
+          if release_result=$(gh release view "$RELEASE_TAG" --json isDraft,targetCommitish 2>&1); then
+            is_draft=$(jq -r '.isDraft' <<< "$release_result")
+            if [[ "$is_draft" == true ]]; then
+              draft_commit=$(jq -r '.targetCommitish' <<< "$release_result")
+              if [[ "$draft_commit" != "$GITHUB_SHA" ]]; then
+                echo "::error::The draft $RELEASE_TAG targets $draft_commit."
+                exit 1
+              fi
+            fi
+          elif [[ "$release_result" == 'release not found' || "$release_result" == *'(HTTP 404)'* ]]; then
+            gh release create "$RELEASE_TAG" \
+              --target "$GITHUB_SHA" --draft --latest=false --title "Official plugins · ${GITHUB_SHA:0:12}" \
+              --notes-file artifacts/release-notes.md
+            is_draft=true
+          else
+            printf '%s\n' "$release_result" >&2
+            exit 1
+          fi
+          if [[ "$is_draft" == true ]]; then
+            gh release upload "$RELEASE_TAG" artifacts/release/* --clobber
+          fi
+          # Packing is reproducible, so a retried or rerun publish must find byte-identical assets.
+          published=$(mktemp -d)
+          trap 'rm -rf "$published"' EXIT
+          gh release download "$RELEASE_TAG" --dir "$published"
+          if ! diff -r artifacts/release "$published"; then
+            echo "::error::The assets of $RELEASE_TAG differ from $ARTIFACT."
+            exit 1
+          fi
+          if [[ "$is_draft" == true ]]; then
+            gh release edit "$RELEASE_TAG" --draft=false --latest=false
+          fi
+          {
+            echo '### Release'
+            echo
+            echo "[$RELEASE_TAG]($GITHUB_SERVER_URL/$GH_REPO/releases/tag/$RELEASE_TAG) is public."
+            echo "Replace \`config/index.json\` with \`market/index.json\` from \`$ARTIFACT\` to update the market."
+          } >> "$GITHUB_STEP_SUMMARY"
