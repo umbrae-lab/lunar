@@ -52,6 +52,7 @@ import { useReaderNote } from '../hooks/highlights/use-reader-note';
 import { useReaderSelection } from '../hooks/selection/use-reader-selection';
 import { useReaderContentActions } from '../hooks/content/use-reader-content-actions';
 import { useBuiltinReaderPanels, useReaderPanels } from '../hooks/controls/use-reader-panels';
+import { useReaderSearchHitMark } from '../hooks/controls/use-reader-search-hit-mark';
 import { useReaderViewport } from '../hooks/controls/use-reader-viewport';
 import { useReaderVolumeKeys } from '../hooks/controls/use-reader-volume-keys';
 import { useReaderSession } from '../hooks/session/use-reader-session';
@@ -541,12 +542,14 @@ export default function ReaderScreen() {
     () => createReaderExtensionDecorationResolver(extensions.decorations, decorationColors),
     [decorationColors, extensions.decorations],
   );
+  const searchHitMark = useReaderSearchHitMark(session.snapshot, selectionFillColor);
   const overlaySources = useMemo<readonly ReaderOverlaySource[]>(
     () => [
       { key: 'highlights', resolvePage: resolvePageHighlights, current: resolvedHighlightOverlays },
       { key: 'extensions', resolvePage: resolvePageDecorations },
+      ...(searchHitMark.source ? [searchHitMark.source] : []),
     ],
-    [resolvePageDecorations, resolvePageHighlights, resolvedHighlightOverlays],
+    [resolvePageDecorations, resolvePageHighlights, resolvedHighlightOverlays, searchHitMark.source],
   );
   const sessionBook = useMemo(
     () =>
@@ -936,6 +939,7 @@ export default function ReaderScreen() {
           request={currentBookSearch}
           isOpen={isFocused && currentBookSearch !== undefined && panels.activePanel === 'book-search'}
           onOpenChange={setBookSearchOpen}
+          onResultNavigated={searchHitMark.markResult}
           runtime={session.runtime}
         />
         <Marks
