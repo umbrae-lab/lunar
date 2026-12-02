@@ -118,7 +118,7 @@ describe('volume download', () => {
     });
   });
 
-  it('resumes from persisted chapter files without refetching completed chapters', async () => {
+  it('resumes an older job using its saved settings and completed chapters', async () => {
     const files = createMemoryFiles();
     const controller = new AbortController();
     const getChapter = vi.fn(async (_book: string, chapter: string) => {
@@ -147,7 +147,7 @@ describe('volume download', () => {
       createJob({ book, volume }, { files, progress: retryProgress, attempt: 2 }),
       {
         client: { getChapter, getImage },
-        includeImages: false,
+        includeImages: true,
         requestDelayMs: 0,
         buildEpub,
       },
@@ -158,6 +158,31 @@ describe('volume download', () => {
     expect(getChapter).toHaveBeenLastCalledWith('1', '3', expect.any(AbortSignal));
     expect(retryProgress.mock.calls.map(([value]) => value.completed)).toEqual([1, 2]);
     expect(buildEpub).toHaveBeenCalledTimes(1);
+    expect(getImage).not.toHaveBeenCalled();
+  });
+
+  it('uses the queued image setting and refetches any legacy chapter with unknown settings', async () => {
+    const files = createMemoryFiles();
+    await files.write(
+      'chapter-0.json',
+      new TextEncoder().encode(JSON.stringify({ title: 'One', blocks: [{ type: 'text', text: 'Old checkpoint' }] })),
+    );
+    const getChapter = vi.fn(async (_book: string, chapter: string) => ({
+      blocks: [{ type: 'text' as const, text: `Chapter ${chapter}` }],
+    }));
+    const getImage = vi.fn();
+    const buildEpub = vi.fn(async () => new Uint8Array([9]));
+    const params = { book, volume, settings: { includeImages: false, requestDelayMs: 0 } };
+
+    await runVolumeDownload(createJob(params, { files }), {
+      client: { getChapter, getImage },
+      includeImages: true,
+      requestDelayMs: 0,
+      buildEpub,
+    });
+
+    expect(getChapter.mock.calls.map(([, chapter]) => chapter)).toEqual(['2', '3']);
+    expect(getImage).not.toHaveBeenCalled();
   });
 
   it('persists cover and chapter images when includeImages is enabled', async () => {

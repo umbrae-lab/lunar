@@ -31,6 +31,7 @@ const WAP_PAGE_SIZE = 20_000;
 
 /** Guard against a damaged pagination counter turning into an endless catalog walk. */
 const MAX_CATALOG_PAGES = 40;
+const MAX_CHAPTER_PAGES = 40;
 
 /** Accepts a book ID or a book page URL from either known Wenku8 mirror. */
 export function parseBookId(value: string): string | undefined {
@@ -103,8 +104,7 @@ export class Wenku8Client {
     for (const candidate of candidates) {
       try {
         const response = await this.request(candidate, signal, 'bytes');
-        const contentType = response.headers['content-type']?.split(';')[0]?.toLowerCase();
-        const format = imageFormat(contentType, response.bytes);
+        const format = imageFormat(response.bytes);
         if (!format) throw new Error(`不支持的图片格式：${candidate}`);
         return { url: candidate, bytes: response.bytes, ...format };
       } catch (error) {
@@ -117,8 +117,12 @@ export class Wenku8Client {
 
   /** The desktop book page carries status, tags, heat and length; the WAP page is the fallback. */
   private async detail(id: string, signal?: AbortSignal): Promise<Wenku8Book> {
-    const book = parseBookDetail(await this.get(`/book/${id}.htm?charset=utf-8`, signal), id);
-    if (book.title) return book;
+    try {
+      const book = parseBookDetail(await this.get(`/book/${id}.htm?charset=utf-8`, signal), id);
+      if (book.title) return book;
+    } catch (error) {
+      if (signal?.aborted || isCancellation(error)) throw error;
+    }
     const fallback = parseWapBookDetail(await this.get(`/wap/article/articleinfo.php?id=${id}`, signal), id);
     if (fallback.title) return fallback;
     throw new Error(`找不到书籍 ID ${id}，请检查编号。`);
@@ -129,10 +133,20 @@ export class Wenku8Client {
     const pages: string[] = [];
     let total = 1;
     for (let page = 1; page <= total; page++) {
-      if (page > MAX_CATALOG_PAGES) throw new Error('目录页数异常，已停止读取。');
       const html = await this.get(`/wap/article/readbook.php?aid=${id}&page=${page}`, options.signal);
+      const pagination = catalogPagination(html);
+      if (page === 1) total = pagination?.total ?? total;
+      if (
+        total > MAX_CATALOG_PAGES ||
+        (page > 1 && !pagination) ||
+        (pagination && !matchesPage(pagination, page, total))
+      ) {
+        throw new Error('目录页数异常，已停止读取。');
+      }
+      if (total > 1 && !catalogTokens(html, id).some((token) => token.chapter)) {
+        throw new Error(`目录第 ${page} 页没有可用章节，请稍后重试。`);
+      }
       pages.push(html);
-      total = Math.max(total, pageCount(html) ?? 1);
       options.onCatalogProgress?.(page, total);
     }
     return parseCatalogPages(pages, id);
@@ -161,11 +175,20 @@ export class Wenku8Client {
 
   private async wapChapter(bookId: string, chapterId: string, signal?: AbortSignal): Promise<Wenku8ChapterContent> {
     const path = `/wap/article/readchapter.php?aid=${bookId}&cid=${chapterId}&psize=${WAP_PAGE_SIZE}`;
-    const first = await this.get(`${path}&page=1`, signal);
-    const total = pageCount(first) ?? 1;
-    const blocks: Wenku8ContentBlock[] = [...parseWapChapter(first).blocks];
-    for (let page = 2; page <= total; page++) {
-      blocks.push(...parseWapChapter(await this.get(`${path}&page=${page}`, signal)).blocks);
+    const blocks: Wenku8ContentBlock[] = [];
+    let total = 1;
+    for (let page = 1; page <= total; page++) {
+      const parsed = parseWapChapterPage(await this.get(`${path}&page=${page}`, signal));
+      if (page === 1) total = parsed.pagination[0]?.total ?? total;
+      if (
+        total > MAX_CHAPTER_PAGES ||
+        (page > 1 && parsed.pagination.length === 0) ||
+        parsed.pagination.some((pagination) => !matchesPage(pagination, page, total))
+      ) {
+        throw new Error('章节页数异常，已停止读取。');
+      }
+      if (parsed.blocks.length === 0) throw new Error(`章节 ${chapterId} 第 ${page} 页没有公开正文。`);
+      blocks.push(...parsed.blocks);
     }
     // The WAP reader replaces illustration-only chapters with a notice pointing at the desktop site.
     if (blocks.every((block) => block.type === 'text' && /纯图片内容|点击转跳主站看图/.test(block.text))) {
@@ -196,7 +219,9 @@ export class Wenku8Client {
 
   private async fetchText(url: string, signal?: AbortSignal): Promise<string> {
     const response = await this.request(url, signal);
-    if (/^<html><body><h1>Welcome<\/h1>/.test(response.body)) return '';
+    if (/^\s*<html><body><h1>Welcome<\/h1>/i.test(response.body)) {
+      throw new Error('Wenku8 返回了镜像占位页，请稍后重试。');
+    }
     if (/Just a moment\.\.\.|_cf_chl_opt/.test(response.body)) {
       throw new Error('站点要求人机验证，请稍后重试。');
     }
@@ -305,13 +330,39 @@ export function parseChapter(html: string): Wenku8ChapterContent {
 
 /** The WAP reader wraps the chapter between a header and a footer jump anchor. */
 export function parseWapChapter(html: string): Wenku8ChapterContent {
-  const marker = '</anchor><br/>';
-  const start = html.indexOf(marker);
-  const end = html.lastIndexOf(marker);
-  if (start < 0 || end <= start) return { blocks: [] };
-  const body = html.slice(start + marker.length, end);
-  const navigation = body.lastIndexOf('<a href="readchapter.php');
-  return { blocks: textBlocks(navigation >= 0 ? body.slice(0, navigation) : body) };
+  return { blocks: parseWapChapterPage(html).blocks };
+}
+
+interface Pagination {
+  readonly page: number;
+  readonly total: number;
+}
+
+function parseWapChapterPage(html: string): {
+  readonly blocks: readonly Wenku8ContentBlock[];
+  readonly pagination: readonly Pagination[];
+} {
+  const boundaries = [...html.matchAll(/<\/anchor>\s*<br\s*\/?>/gi)];
+  if (boundaries.length < 2) return { blocks: [], pagination: [] };
+  const first = boundaries[0]!;
+  const last = boundaries[boundaries.length - 1]!;
+  const start = first.index + first[0].length;
+  const end = last.index + last[0].length;
+  const pagination: Pagination[] = [];
+  let bodyEnd = last.index;
+  for (const match of html.matchAll(
+    /\[(\d+)\/(\d+)\]\s*<input\b[^>]*>\s*<anchor\b[^>]*>[\s\S]*?<\/anchor>\s*<br\s*\/?>/gi,
+  )) {
+    const next = match.index + match[0].length;
+    if (next !== start && next !== end) continue;
+    pagination.push({ page: Number(match[1]), total: Number(match[2]) });
+    if (next === end) {
+      const beforeFooter = html.slice(start, match.index);
+      const link = /<a\b[^>]*\bhref=["'][^"']*\breadchapter\.php\?[^"']*["'][^>]*>[^<]*<\/a>\s*$/i.exec(beforeFooter);
+      bodyEnd = link ? start + link.index : match.index;
+    }
+  }
+  return { blocks: textBlocks(html.slice(start, bodyEnd)), pagination };
 }
 
 export function normalizeImageUrl(value: string): string {
@@ -327,7 +378,7 @@ export function coverUrl(id: string): string {
 function textBlocks(source: string): readonly Wenku8ContentBlock[] {
   const blocks: Wenku8ContentBlock[] = [];
   const pushText = (html: string) => {
-    const text = plainText(html.split(/\[\d+\/\d+\]/)[0] ?? '');
+    const text = plainText(html);
     if (text) blocks.push({ type: 'text', text });
   };
   let position = 0;
@@ -362,9 +413,17 @@ function catalogTokens(html: string, bookId: string): readonly { volume?: string
   return tokens;
 }
 
-function pageCount(html: string): number | undefined {
-  const total = Number.parseInt(/\[(\d+)\/(\d+)\]/.exec(html)?.[2] ?? '', 10);
-  return Number.isFinite(total) && total > 0 ? total : undefined;
+function catalogPagination(html: string): Pagination | undefined {
+  let pagination: Pagination | undefined;
+  // The counter sits next to the navigation controls outside any chapter link.
+  for (const match of html.matchAll(/\[(\d+)\/(\d+)\](?=\s*(?:<(?:input|a|anchor|br)\b|<\/(?:p|card)\b|$))/gi)) {
+    pagination = { page: Number(match[1]), total: Number(match[2]) };
+  }
+  return pagination;
+}
+
+function matchesPage(pagination: Pagination, page: number, total: number): boolean {
+  return total >= page && pagination.page === page && pagination.total === total;
 }
 
 function field(content: string, label: string): string {
@@ -408,20 +467,18 @@ function isCancellation(error: unknown): boolean {
   );
 }
 
-function imageFormat(
-  contentType: string | undefined,
-  bytes: Uint8Array,
-): Pick<DownloadedImage, 'mediaType' | 'extension'> | undefined {
-  if (contentType === 'image/jpeg' || (bytes[0] === 0xff && bytes[1] === 0xd8)) {
+function imageFormat(bytes: Uint8Array): Pick<DownloadedImage, 'mediaType' | 'extension'> | undefined {
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
     return { mediaType: 'image/jpeg', extension: 'jpg' };
   }
-  if (contentType === 'image/png' || (bytes[0] === 0x89 && bytes[1] === 0x50)) {
+  const signature = String.fromCharCode(...bytes.subarray(0, 12));
+  if (signature.startsWith('\x89PNG\r\n\x1a\n')) {
     return { mediaType: 'image/png', extension: 'png' };
   }
-  if (contentType === 'image/gif' || (bytes[0] === 0x47 && bytes[1] === 0x49)) {
+  if (signature.startsWith('GIF87a') || signature.startsWith('GIF89a')) {
     return { mediaType: 'image/gif', extension: 'gif' };
   }
-  if (contentType === 'image/webp' || (bytes[8] === 0x57 && bytes[9] === 0x45)) {
+  if (signature.startsWith('RIFF') && signature.endsWith('WEBP')) {
     return { mediaType: 'image/webp', extension: 'webp' };
   }
   return undefined;

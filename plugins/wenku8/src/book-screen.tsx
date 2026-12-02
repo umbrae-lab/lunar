@@ -26,7 +26,7 @@ import {
 } from '@umbrae-labs/lunar-plugin-sdk/ui';
 
 import { coverUrl, parseBookId, Wenku8Client } from './client';
-import { volumeDownloadKey, volumeTitle, type VolumeDownloadParams } from './download';
+import { readVolumeDownloadSettings, volumeDownloadKey, volumeTitle, type VolumeDownloadParams } from './download';
 import type { Wenku8BookDetail, Wenku8Volume } from './models';
 
 /** Book covers are portrait; the detail header keeps the cover next to the metadata. */
@@ -103,7 +103,7 @@ export function BookScreen({ params }: RouteProps) {
     try {
       await ctx.downloads.enqueue<VolumeDownloadParams>(
         'volume',
-        { book: detail.book, volume },
+        { book: detail.book, volume, settings: readVolumeDownloadSettings(ctx.settings) },
         {
           title: volumeTitle(detail.book, volume),
           coverUrl: detail.book.coverUrl ?? coverUrl(detail.book.id),

@@ -1,5 +1,5 @@
 import type { Element } from '@epubook/xml';
-import type { DownloadFiles, DownloadJob, DownloadOutput } from '@umbrae-labs/lunar-plugin-sdk';
+import type { DownloadFiles, DownloadJob, DownloadOutput, SettingsAPI } from '@umbrae-labs/lunar-plugin-sdk';
 import { strFromU8, strToU8 } from 'fflate';
 
 import type { LnovelClient } from './client';
@@ -19,12 +19,23 @@ import type {
 export interface VolumeDownloadParams {
   readonly book: LnovelBook;
   readonly summary: LnovelVolumeSummary;
+  readonly settings?: VolumeDownloadSettings;
 }
 
-export interface VolumeDownloadOptions {
-  readonly client: Pick<LnovelClient, 'getVolume' | 'getChapter' | 'getImage'>;
+interface VolumeDownloadSettings {
   readonly includeImages: boolean;
   readonly requestDelayMs: number;
+}
+
+export interface VolumeDownloadOptions extends VolumeDownloadSettings {
+  readonly client: Pick<LnovelClient, 'getVolume' | 'getChapter' | 'getImage'>;
+}
+
+export function readVolumeDownloadSettings(settings: SettingsAPI): VolumeDownloadSettings {
+  return {
+    includeImages: settings.get<boolean>('includeImages') !== false,
+    requestDelayMs: settings.get<number>('requestDelayMs') ?? 300,
+  };
 }
 
 interface StoredChapter {
@@ -66,8 +77,13 @@ export async function runVolumeDownload(
   const files = job.files;
 
   abortIfNeeded(job.signal);
+  if (summary.nid !== book.nid) throw finalError('书籍的分卷数据无效，请重新打开书籍。');
+  const settings = job.params.settings ?? (await readJson<VolumeDownloadSettings>(files, 'settings.json'));
+  const { includeImages, requestDelayMs } = settings ?? options;
+  // Queued jobs from older versions acquire a settings snapshot on their first run after upgrade.
+  if (!settings) await writeJson(files, 'settings.json', { includeImages, requestDelayMs });
   let volume = await readJson<LnovelVolume>(files, 'volume.json');
-  if (!volume) {
+  if (!volume || volume.nid !== book.nid || volume.vid !== summary.vid) {
     job.progress({ completed: 0, label: '正在获取分卷…' });
     volume = await client.getVolume(book.nid, summary.vid, job.signal);
     await writeJson(files, 'volume.json', volume);
@@ -76,22 +92,25 @@ export async function runVolumeDownload(
 
   const chapters: PreparedChapter[] = [];
   const imageRefs = new Map<string, Element[]>();
-  const requestDelayMs = Number.isFinite(options.requestDelayMs) ? Math.max(0, options.requestDelayMs) : 0;
+  const delayMs = Number.isFinite(requestDelayMs) ? Math.max(0, requestDelayMs) : 0;
   let fetchedChapter = false;
 
   for (const [index, reference] of volume.chapters.entries()) {
     abortIfNeeded(job.signal);
     const name = chapterFile(index);
     let stored = await readJson<StoredChapter>(files, name);
-    const fromCache = stored !== undefined;
-    if (!stored) {
-      if (fetchedChapter) await delay(requestDelayMs, job.signal);
+    const fromCache = stored?.cid === reference.cid;
+    if (!stored || !fromCache) {
+      if (fetchedChapter) await delay(delayMs, job.signal);
       fetchedChapter = true;
       const chapter = await client.getChapter(book.nid, reference.cid, job.signal);
+      if (chapter.vid !== undefined && chapter.vid !== volume.vid) {
+        throw new Error('lnovel 返回了其他分卷的章节。');
+      }
       const title = chapter.title.trim() || reference.title;
       stored = { cid: reference.cid, title, content: chapter.content };
     }
-    const content = prepareChapterContent(stored.content, { includeImages: options.includeImages });
+    const content = prepareChapterContent(stored.content, { includeImages });
     if (!fromCache) await writeJson(files, name, stored);
     for (const [url, nodes] of content.imageRefs) {
       const references = imageRefs.get(url);
@@ -102,7 +121,7 @@ export async function runVolumeDownload(
     job.progress({ completed: index + 1, total: volume.chapters.length, label: stored.title });
   }
 
-  const coverSource = options.includeImages ? volume.cover || summary.cover : undefined;
+  const coverSource = includeImages ? volume.cover || summary.cover : undefined;
   const coverUrl = coverSource ? normalizeImageUrl(coverSource) : undefined;
   if (coverUrl && !imageRefs.has(coverUrl)) imageRefs.set(coverUrl, []);
 

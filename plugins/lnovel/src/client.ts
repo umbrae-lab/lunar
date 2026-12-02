@@ -113,7 +113,10 @@ export function parseBook(payload: unknown, nid: number): LnovelBook {
   if (data.isDeleted === true) throw new Error('这本书已被来源站移除。');
   const name = asString(data.name)?.trim();
   if (!name) throw new Error(`找不到书籍 ID ${nid}，请检查编号。`);
-  const volumes = requireAll(asArray(data.volumes).map(parseVolumeSummary), '书籍的分卷数据无效，请稍后重试。');
+  const volumes = requireAll(
+    asArray(data.volumes).map((item) => parseVolumeSummary(item, nid)),
+    '书籍的分卷数据无效，请稍后重试。',
+  );
   if (new Set(volumes.map((volume) => volume.vid)).size !== volumes.length) {
     throw new Error('书籍的分卷数据包含重复项，请稍后重试。');
   }
@@ -160,10 +163,14 @@ export function parseChapter(payload: unknown, nid: number, cid: number): Lnovel
   if (asInteger(data.nid) !== nid || asInteger(data.cid) !== cid) {
     throw new Error('lnovel 返回了其他章节的数据。');
   }
+  const vid = asInteger(data.vid);
+  if (data.vid !== undefined && (vid === undefined || vid < 0)) {
+    throw new Error('lnovel 返回了无效的章节分卷编号。');
+  }
   const title = asString(data.title)?.trim();
   const content = asString(data.content);
   if (!title || !content) throw new Error(`章节 ${cid} 没有可用的正文。`);
-  return { nid, vid: asInteger(data.vid), cid, title, content };
+  return { nid, vid, cid, title, content };
 }
 
 function parseTopItem(value: unknown): LnovelTopItem | undefined {
@@ -186,13 +193,12 @@ function parseTopItem(value: unknown): LnovelTopItem | undefined {
   };
 }
 
-function parseVolumeSummary(value: unknown): LnovelVolumeSummary | undefined {
+function parseVolumeSummary(value: unknown, nid: number): LnovelVolumeSummary | undefined {
   const item = asRecord(value);
   if (!item) return undefined;
-  const nid = asInteger(item.nid);
   const vid = asInteger(item.vid);
   const title = asString(item.title)?.trim();
-  if (nid === undefined || vid === undefined || vid < 0 || !title) return undefined;
+  if ((item.nid !== undefined && item.nid !== nid) || vid === undefined || vid < 0 || !title) return undefined;
   return {
     nid,
     vid,

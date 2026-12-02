@@ -169,9 +169,10 @@ describe('volume download', () => {
 
   it('can package text only without requesting images', async () => {
     const client = fakeClient();
-    const result = await runVolumeDownload(createJob({ book, summary }), {
+    const params = { book, summary, settings: { includeImages: false, requestDelayMs: 0 } };
+    const result = await runVolumeDownload(createJob(params), {
       client,
-      includeImages: false,
+      includeImages: true,
       requestDelayMs: 0,
     });
     const entries = unzipSync(result.bytes);
@@ -198,7 +199,7 @@ describe('volume download', () => {
     expect(client.getImage).toHaveBeenCalledTimes(2);
   });
 
-  it('resumes from persisted volume, chapter and image files without refetching completed items', async () => {
+  it('resumes an older job with its saved settings, volume, chapter and image files', async () => {
     const files = createMemoryFiles();
     const controller = new AbortController();
     let imageCalls = 0;
@@ -228,7 +229,7 @@ describe('volume download', () => {
 
     const output = await runVolumeDownload(createJob({ book, summary }, { files, attempt: 2 }), {
       client,
-      includeImages: true,
+      includeImages: false,
       requestDelayMs: 0,
     });
 
@@ -237,6 +238,21 @@ describe('volume download', () => {
     expect(client.getChapter).toHaveBeenCalledTimes(2);
     expect(client.getImage).toHaveBeenCalledTimes(2);
     expect((client.getImage as ReturnType<typeof vi.fn>).mock.calls[1]).toEqual([COVER_URL, expect.any(AbortSignal)]);
+  });
+
+  it('rejects a chapter explicitly assigned to another volume before checkpointing it', async () => {
+    const files = createMemoryFiles();
+    const client = fakeClient({
+      getChapter: vi.fn(async () => ({ ...chapters.get(1)!, vid: volume.vid + 1 })),
+    });
+    await expect(
+      runVolumeDownload(createJob({ book, summary }, { files }), {
+        client,
+        includeImages: false,
+        requestDelayMs: 0,
+      }),
+    ).rejects.toThrow('其他分卷的章节');
+    expect(await files.has('chapter-0.json')).toBe(false);
   });
 
   it('fails when the volume is not ready', async () => {

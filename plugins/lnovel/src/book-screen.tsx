@@ -26,7 +26,7 @@ import {
 
 import { LnovelClient, parseNovelId } from './client';
 import { descriptionToText, normalizeImageUrl } from './content';
-import { volumeDownloadKey, volumeTitle, type VolumeDownloadParams } from './download';
+import { readVolumeDownloadSettings, volumeDownloadKey, volumeTitle, type VolumeDownloadParams } from './download';
 import type { LnovelBook, LnovelVolumeSummary } from './models';
 
 const COVER_ASPECT_RATIO = 3 / 4;
@@ -92,7 +92,7 @@ export function BookScreen({ params }: RouteProps) {
     try {
       await ctx.downloads.enqueue<VolumeDownloadParams>(
         'volume',
-        { book, summary: volume },
+        { book, summary: volume, settings: readVolumeDownloadSettings(ctx.settings) },
         {
           title: volumeTitle(book, volume),
           coverUrl: safeCoverUrl(volume.cover || book.cover),

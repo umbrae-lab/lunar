@@ -7,6 +7,7 @@ import type {
   EpubBuildInput,
   EpubChapter,
   EpubImage,
+  SettingsAPI,
 } from '@umbrae-labs/lunar-plugin-sdk';
 
 import type { Wenku8Client } from './client';
@@ -17,13 +18,24 @@ import type { DownloadedImage, Wenku8Book, Wenku8Volume } from './models';
 export interface VolumeDownloadParams {
   readonly book: Wenku8Book;
   readonly volume: Wenku8Volume;
+  readonly settings?: VolumeDownloadSettings;
 }
 
-export interface VolumeDownloadOptions {
-  readonly client: Pick<Wenku8Client, 'getChapter' | 'getImage'>;
+interface VolumeDownloadSettings {
   readonly includeImages: boolean;
   readonly requestDelayMs: number;
+}
+
+export interface VolumeDownloadOptions extends VolumeDownloadSettings {
+  readonly client: Pick<Wenku8Client, 'getChapter' | 'getImage'>;
   readonly buildEpub: (input: EpubBuildInput) => Promise<Uint8Array>;
+}
+
+export function readVolumeDownloadSettings(settings: SettingsAPI): VolumeDownloadSettings {
+  return {
+    includeImages: settings.get<boolean>('includeImages') !== false,
+    requestDelayMs: settings.get<number>('requestDelayMs') ?? 300,
+  };
 }
 
 type StoredBlock =
@@ -33,6 +45,7 @@ type StoredBlock =
 /** A fetched chapter as kept in the download's files, so a retry fetches only what is missing. */
 interface StoredChapter {
   readonly title: string;
+  readonly includeImages: boolean;
   /** The chapter holds only illustrations that could not be reached. */
   readonly skipped?: boolean;
   readonly blocks: readonly StoredBlock[];
@@ -65,8 +78,13 @@ export async function runVolumeDownload(
   const { client } = options;
   const files = job.files;
   if (volume.chapters.length === 0) throw finalError('这一卷没有章节。');
+  if (job.signal.aborted) throw abortError();
+  const settings = job.params.settings ?? (await readJson<VolumeDownloadSettings>(files, 'settings.json'));
+  const { includeImages, requestDelayMs } = settings ?? options;
+  // Queued jobs from older versions acquire a settings snapshot on their first run after upgrade.
+  if (!settings) await writeJson(files, 'settings.json', { includeImages, requestDelayMs });
 
-  if (options.includeImages && book.coverUrl && !(await files.has('cover.json'))) {
+  if (includeImages && book.coverUrl && !(await files.has('cover.json'))) {
     let cover: StoredCover = {};
     try {
       const image = await client.getImage(book.coverUrl, job.signal);
@@ -84,21 +102,23 @@ export async function runVolumeDownload(
   for (const [index, chapter] of volume.chapters.entries()) {
     if (job.signal.aborted) throw abortError();
     const name = chapterFile(index);
-    if (!(await files.has(name))) {
+    const cached = await readJson<StoredChapter>(files, name);
+    // Older chapter files do not say whether images were omitted when they were fetched.
+    if (cached?.includeImages !== includeImages || cached.skipped) {
       // Requests are spaced out, including across the chapters a retry skipped.
-      if (fetched) await delay(options.requestDelayMs, job.signal);
+      if (fetched) await delay(requestDelayMs, job.signal);
       fetched = true;
       const content = await client.getChapter(book.id, chapter.id, job.signal);
       let stored: StoredChapter;
       if (content.illustrationsOnly) {
         job.warn(`章节「${chapter.title}」只有插图，主站当前不可达，已跳过。`);
-        stored = { title: chapter.title, skipped: true, blocks: [] };
+        stored = { title: chapter.title, includeImages, skipped: true, blocks: [] };
       } else {
         const blocks: StoredBlock[] = [];
         for (const [position, block] of content.blocks.entries()) {
           if (block.type === 'text') {
             blocks.push(block);
-          } else if (options.includeImages) {
+          } else if (includeImages) {
             if (job.signal.aborted) throw abortError();
             const image = await client.getImage(block.url, job.signal);
             const file = `image-${index}-${position}.${image.extension}`;
@@ -106,7 +126,7 @@ export async function runVolumeDownload(
             blocks.push({ type: 'image', file, mediaType: image.mediaType });
           }
         }
-        stored = { title: chapter.title, blocks };
+        stored = { title: chapter.title, includeImages, blocks };
       }
       await writeJson(files, name, stored);
     }
@@ -141,7 +161,7 @@ export async function runVolumeDownload(
   }
   if (chapters.length === 0) throw finalError('这一卷没有可导入的正文。');
 
-  const storedCover = options.includeImages ? await readJson<StoredCover>(files, 'cover.json') : undefined;
+  const storedCover = includeImages ? await readJson<StoredCover>(files, 'cover.json') : undefined;
   const cover =
     storedCover?.file && storedCover.mediaType ? await image(storedCover.file, storedCover.mediaType) : undefined;
   const title = volumeTitle(book, volume);

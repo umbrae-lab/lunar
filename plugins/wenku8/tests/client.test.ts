@@ -304,6 +304,53 @@ describe('Wenku8 client requests', () => {
     await expect(client.getBook('99999')).rejects.toThrow('找不到书籍 ID 99999');
   });
 
+  it('loads WAP metadata and catalogue when both desktop mirrors are challenged', async () => {
+    const request = vi.fn(async ({ url }: { url: string }) => {
+      if (url.includes('/book/')) return textResponse('<title>Just a moment...</title>', 403);
+      if (url.includes('articleinfo.php')) return textResponse('<card><p><b>备用书名</b><br/></p></card>');
+      return textResponse('<card><p>〖第一卷〗<a href="readchapter.php?aid=1&amp;cid=2">第一章</a>[1/1]</p></card>');
+    });
+    await expect(new Wenku8Client({ request } as never).getBook('1')).resolves.toMatchObject({
+      book: { title: '备用书名' },
+      volumes: [{ title: '第一卷', chapters: [{ id: '2', title: '第一章' }] }],
+    });
+  });
+
+  it('tries the other mirror when the first serves a Welcome placeholder', async () => {
+    const request = vi.fn(async ({ url }: { url: string }) =>
+      url.includes('.cc/')
+        ? textResponse('<html><body><h1>Welcome</h1></body></html>')
+        : textResponse('<card>【最近更新】<a href="/wap/article/articleinfo.php?id=8">八</a></card>'),
+    );
+    await expect(new Wenku8Client({ request } as never).feed()).resolves.toMatchObject([
+      { id: 'lastupdate', books: [{ id: '8' }] },
+    ]);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects a repeated catalogue page instead of returning a duplicate or partial volume', async () => {
+    const request = vi.fn(async ({ url }: { url: string }) =>
+      url.includes('/book/')
+        ? textResponse('<title>书名 - 文库</title>')
+        : textResponse('<card><p>〖第一卷〗<a href="readchapter.php?aid=1&amp;cid=2">第一章</a>[1/2]</p></card>'),
+    );
+    await expect(new Wenku8Client({ request } as never).getBook('1')).rejects.toThrow('目录页数异常');
+  });
+
+  it('continues the catalogue across numbered pages', async () => {
+    const request = vi.fn(async ({ url }: { url: string }) => {
+      if (url.includes('/book/')) return textResponse('<title>书名 - 文库</title>');
+      if (url.endsWith('page=1')) {
+        return textResponse('<p>〖第一卷〗<a href="readchapter.php?aid=1&amp;cid=2">第一章 [1/8]</a>[1/2]</p>');
+      }
+      return textResponse('<p><a href="readchapter.php?aid=1&amp;cid=3">第二章</a>[2/2]</p>');
+    });
+    const client = new Wenku8Client({ request } as never);
+    expect((await client.getBook('1')).volumes).toEqual([
+      { title: '第一卷', chapters: [{ id: '2', title: '第一章 [1/8]' }, { id: '3', title: '第二章' }] },
+    ]);
+  });
+
   it('falls back to the WAP reader when the desktop chapter is challenged', async () => {
     const request = vi.fn(async ({ url }: { url: string }) => {
       if (url.includes('/modules/article/reader.php')) {
@@ -331,4 +378,68 @@ describe('Wenku8 client requests', () => {
       }),
     );
   });
+
+  it('collects both WAP pages and preserves bracketed numbers in the text', async () => {
+    const request = vi.fn(async ({ url }: { url: string }) => {
+      if (url.includes('/modules/')) return textResponse('blocked', 403);
+      if (url.endsWith('page=1')) return textResponse(wapPage(1, 2, '第一段 [1/99] 后续'));
+      return textResponse(wapPage(2, 2, '第二段'));
+    });
+    await expect(new Wenku8Client({ request } as never).getChapter('1', '2')).resolves.toEqual({
+      blocks: [
+        { type: 'text', text: '第一段 [1/99] 后续' },
+        { type: 'text', text: '第二段' },
+      ],
+    });
+  });
+
+  it.each([
+    ['malformed first page', '<html>Unavailable</html>', '', '没有公开正文', 1],
+    ['missing second page', wapPage(1, 2, '第一段'), '<html>Unavailable</html>', '章节页数异常', 2],
+    ['unbounded pagination', wapPage(1, 100, '第一段'), '', '章节页数异常', 1],
+  ] as const)('rejects %s instead of skipping text', async (_scenario, first, second, message, expectedWapRequests) => {
+    const request = vi.fn(async ({ url }: { url: string }) => {
+      if (url.includes('/modules/')) return textResponse('blocked', 403);
+      return textResponse(url.endsWith('page=1') ? first : second);
+    });
+    await expect(new Wenku8Client({ request } as never).getChapter('1', '2')).rejects.toThrow(message);
+    expect(request.mock.calls.filter(([{ url }]) => url.includes('/wap/'))).toHaveLength(expectedWapRequests);
+  });
+
+  it('continues to identify the explicit WAP illustration-only notice', async () => {
+    const request = vi.fn(async ({ url }: { url: string }) =>
+      url.includes('/modules/') ? textResponse('blocked', 403) : textResponse(wapPage(1, 1, '纯图片内容')),
+    );
+    await expect(new Wenku8Client({ request } as never).getChapter('1', '2')).resolves.toEqual({
+      blocks: [],
+      illustrationsOnly: true,
+    });
+  });
+
+  it('rejects HTML with an image header and uses the signature of the fallback response', async () => {
+    const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const request = vi.fn(async ({ url }: { url: string }) => ({
+      status: 200,
+      headers: { 'content-type': 'image/jpeg' },
+      body: '',
+      bytes: url.includes('777743') ? new TextEncoder().encode('<html>Error</html>') : bytes,
+    }));
+    const client = new Wenku8Client({ request } as never);
+    await expect(client.getImage('https://pic.777743.xyz/example')).resolves.toMatchObject({
+      url: 'https://pic.wenku8.com/example',
+      bytes,
+      extension: 'png',
+      mediaType: 'image/png',
+    });
+    expect(request).toHaveBeenCalledTimes(2);
+  });
 });
+
+function textResponse(body: string, status = 200) {
+  return { status, headers: {}, body, bytes: new Uint8Array() };
+}
+
+function wapPage(page: number, total: number, body: string): string {
+  const navigation = `<a href="readchapter.php?aid=1&amp;cid=2&amp;page=2">翻页</a>[${page}/${total}]<input /><anchor title="跳转">跳转<go /></anchor><br/>`;
+  return `<card><p>${navigation}${body}<br/>${navigation}</p></card>`;
+}

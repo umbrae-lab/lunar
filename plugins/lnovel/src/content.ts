@@ -82,6 +82,7 @@ export interface PrepareContentOptions {
  */
 export function prepareChapterContent(html: string, options: PrepareContentOptions): PreparedContent {
   const imageRefs = new Map<string, Element[]>();
+  let omittedImage = false;
 
   function clean(node: ElementContent): ElementContent[] {
     if (node.type === 'text') {
@@ -107,8 +108,11 @@ export function prepareChapterContent(html: string, options: PrepareContentOptio
       }
     }
     if (node.name === 'img') {
-      if (!options.includeImages) return [];
       const source = node.attributes['data-src'] || node.attributes.src;
+      if (!options.includeImages) {
+        if (typeof source === 'string' && source.trim()) omittedImage = true;
+        return [];
+      }
       if (typeof source !== 'string' || !source.trim()) {
         throw new Error('章节图片缺少地址，无法生成完整 EPUB。');
       }
@@ -126,7 +130,7 @@ export function prepareChapterContent(html: string, options: PrepareContentOptio
     node.type === 'doctype' ? [] : clean(node),
   );
   // With images disabled, illustration-only chapters legitimately become empty.
-  if (options.includeImages && !hasMeaningfulContent(body)) {
+  if (!omittedImage && !hasMeaningfulContent(body)) {
     throw new Error('章节正文为空，无法生成完整 EPUB。');
   }
   return { body, imageRefs };
@@ -187,7 +191,13 @@ export function safeFileName(title: string): string {
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/[. ]+$/g, '');
-  return `${[...(cleaned || 'lnovel')].slice(0, 160).join('')}.epub`;
+  // Lunar's 200-character limit includes the extension and counts UTF-16 code units.
+  const stem = [...cleaned]
+    .slice(0, 160)
+    .join('')
+    .slice(0, 195)
+    .replace(/[\uD800-\uDBFF]$/, '');
+  return `${stem || 'lnovel'}.epub`;
 }
 
 function element(name: string, children: ElementContent[] = [], attributes: Element['attributes'] = {}): Element {

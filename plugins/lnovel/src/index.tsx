@@ -2,7 +2,7 @@ import { definePlugin } from '@umbrae-labs/lunar-plugin-sdk';
 
 import { BookScreen } from './book-screen';
 import { LnovelClient } from './client';
-import { runVolumeDownload, type VolumeDownloadParams } from './download';
+import { readVolumeDownloadSettings, runVolumeDownload, type VolumeDownloadParams } from './download';
 import { HomeScreen } from './home-screen';
 
 export default definePlugin({
@@ -13,8 +13,7 @@ export default definePlugin({
     ctx.downloads.register<VolumeDownloadParams>('volume', (job) =>
       runVolumeDownload(job, {
         client: new LnovelClient(ctx.network),
-        includeImages: ctx.settings.get<boolean>('includeImages') !== false,
-        requestDelayMs: ctx.settings.get<number>('requestDelayMs') ?? 300,
+        ...readVolumeDownloadSettings(ctx.settings),
       }),
     );
   },

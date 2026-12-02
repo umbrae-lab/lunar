@@ -37,6 +37,12 @@ describe('chapter sanitising', () => {
     expect(() => prepareChapterContent('<script>x</script>', { includeImages: true })).toThrow('正文为空');
   });
 
+  it('rejects a chapter with no text or illustrations in either mode', () => {
+    const html = '<script>discard</script><p><br /></p>';
+    expect(() => prepareChapterContent(html, { includeImages: true })).toThrow('正文为空');
+    expect(() => prepareChapterContent(html, { includeImages: false })).toThrow('正文为空');
+  });
+
   it('rejects an image without a source', () => {
     expect(() => prepareChapterContent('<img alt="missing">', { includeImages: true })).toThrow('缺少地址');
   });
@@ -84,5 +90,11 @@ describe('EPUB file names', () => {
     expect(safeFileName('  trailing. ')).toBe('trailing.epub');
     expect(safeFileName('...')).toBe('lnovel.epub');
     expect(safeFileName('')).toBe('lnovel.epub');
+  });
+
+  it('fits the host limit without splitting astral characters', () => {
+    const filename = safeFileName('😀'.repeat(105));
+    expect(filename.length).toBeLessThanOrEqual(200);
+    expect(filename).toBe(`${'😀'.repeat(97)}.epub`);
   });
 });

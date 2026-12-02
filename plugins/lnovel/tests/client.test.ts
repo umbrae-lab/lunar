@@ -99,6 +99,13 @@ describe('lnovel source parsing', () => {
     expect(() => parseBook({ ok: true, data: { ...bookPayload.data, name: '' } }, 8)).toThrow('找不到书籍');
   });
 
+  it('rejects a volume row for another book and accepts a row with no explicit owner', () => {
+    const row = bookPayload.data.volumes[0]!;
+    const withRow = (volumes: readonly unknown[]) => ({ ...bookPayload, data: { ...bookPayload.data, volumes } });
+    expect(() => parseBook(withRow([{ ...row, nid: 100 }]), 8)).toThrow('分卷数据无效');
+    expect(parseBook(withRow([{ ...row, nid: undefined }]), 8).volumes[0]?.nid).toBe(8);
+  });
+
   it('rejects malformed volume and chapter rows instead of importing a partial book', () => {
     expect(() =>
       parseBook(
