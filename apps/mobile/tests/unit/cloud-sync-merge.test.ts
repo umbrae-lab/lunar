@@ -6,11 +6,7 @@ import {
   type RemoteBookState,
   type RemoteCatalog,
 } from '../../src/features/sync/domain/sync-types';
-import {
-  mergeBookState,
-  mergeCatalog,
-  mergeReadingSessions,
-} from '../../src/features/sync/services/sync-merge';
+import { mergeBookState, mergeCatalog, mergeReadingSessions } from '../../src/features/sync/services/sync-merge';
 
 function makeLocalBook(overrides: Partial<LocalBookSyncRow> = {}): LocalBookSyncRow {
   return {
@@ -31,6 +27,56 @@ function makeLocalBook(overrides: Partial<LocalBookSyncRow> = {}): LocalBookSync
 }
 
 describe('cloud sync merge', () => {
+  it('keeps remote archive claims scoped to the active catalog', () => {
+    const cache = makeLocalBook({
+      id: 'old-cloud',
+      localState: 'cloud',
+      fileUri: undefined,
+      remoteArchiveSha256: 'old-provider-sha',
+      remoteStorageFormat: 'epub',
+    });
+    const localBook = makeLocalBook({ remoteArchiveSha256: 'old-provider-sha', remoteStorageFormat: 'epub' });
+    const current = {
+      id: 'old-cloud',
+      sha256: 'old-cloud',
+      title: 'Current catalog metadata',
+      epubIdentifier: 'urn:uuid:1',
+      fileName: 'sample.epub',
+      fileSize: 1024,
+      addedAt: 100,
+      updatedAt: 100,
+      hasArchive: false,
+    };
+    const empty = mergeCatalog([cache, localBook], {}, undefined, 2000);
+    expect(empty.mergedCatalog.books['old-cloud']).toBeUndefined();
+    expect(empty.mergedCatalog.books[localBook.id]).toMatchObject({ hasArchive: false });
+    expect(empty.mergedCatalog.books[localBook.id]?.archiveSha256).toBeUndefined();
+    expect(empty.booksNeedingArchiveUpload).toEqual([localBook]);
+
+    const other = mergeCatalog(
+      [cache],
+      {},
+      { version: SYNC_PROTOCOL_VERSION, updatedAt: 200, books: { [current.id]: current }, tombstones: {} },
+      2000,
+    );
+    expect(other.mergedCatalog.books[current.id]).toEqual(current);
+    expect(other.upsertCloudBooks).toEqual([current]);
+  });
+
+  it('does not let a newer cloud-only cache remove the active provider’s deletion record', () => {
+    const cached = makeLocalBook({ localState: 'cloud', fileUri: undefined, updatedAt: 1200 });
+    const remote = {
+      version: SYNC_PROTOCOL_VERSION,
+      updatedAt: 1100,
+      books: {},
+      tombstones: { [cached.id]: 1100 },
+    } satisfies RemoteCatalog;
+    const merged = mergeCatalog([cached], {}, remote, 1300);
+    expect(merged.mergedCatalog.tombstones).toEqual(remote.tombstones);
+    expect(merged.deleteLocalBookIds).toEqual([{ bookId: cached.id, deletedAt: 1100 }]);
+    expect(merged.remoteChanged).toBe(false);
+  });
+
   it('discovers cloud books and respects book deletion tombstones without resurrecting deleted books', () => {
     const remoteCatalog: RemoteCatalog = {
       version: SYNC_PROTOCOL_VERSION,

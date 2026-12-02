@@ -103,4 +103,42 @@ describe('plugin sync provider bridge', () => {
     expect(listener).toHaveBeenCalledTimes(1);
     expect(registry.list()).toBe(second);
   });
+
+  it('calls a driver factory once for each resolution and preserves that driver for the run', async () => {
+    const code = `
+      const { definePlugin } = require('@umbrae-labs/lunar-plugin-sdk');
+      let runs = 0;
+      module.exports = definePlugin({
+        activate(ctx) {
+          ctx.sync.registerProvider('account', () => {
+            const message = String(++runs);
+            return {
+              async testConnection() { return { ok: true, message }; },
+              async stat() {},
+              async list() { return []; },
+              async get() {},
+              async put() { return {}; },
+              async delete() {},
+            };
+          });
+        },
+      });
+    `;
+    const id = 'org.example.account-sync';
+    const installed = plugin(code, {
+      manifest: manifest({
+        id,
+        permissions: [{ name: 'sync.provider', reason: 'Provide an account sync backend' }],
+        contributes: { syncProviders: [{ id: 'account', title: 'Account' }] },
+      }),
+    });
+    const { host } = createTestHost();
+    host.setPlugins([{ plugin: installed, enabled: true }]);
+
+    const firstRun = await host.resolveSyncProvider(id, 'account');
+    const secondRun = await host.resolveSyncProvider(id, 'account');
+    expect(await firstRun.testConnection()).toEqual({ ok: true, message: '1' });
+    expect(await secondRun.testConnection()).toEqual({ ok: true, message: '2' });
+    expect(await firstRun.testConnection()).toEqual({ ok: true, message: '1' });
+  });
 });

@@ -155,6 +155,49 @@ describe('Google Drive authorization session', () => {
     expect(new URL(fetch.mock.calls[0]![0]).pathname).toBe('/drive/v3/about');
   });
 
+  it('does not let an existing sync driver write after switching Google accounts', async () => {
+    const { session, authorize, fetch } = setup();
+    const second = { email: 'second@example.test', permissionId: 'second-id' };
+    authorize.mockResolvedValueOnce('first-token').mockResolvedValueOnce('second-token');
+    fetch
+      .mockResolvedValueOnce(about())
+      .mockResolvedValueOnce(Response.json({ files: [] }))
+      .mockResolvedValueOnce(about(second))
+      .mockResolvedValueOnce(Response.json({ files: [] }));
+    await session.connect();
+    const firstRun = session.storage;
+    await expect(firstRun.list('')).resolves.toEqual([]);
+    await session.disconnect();
+    await session.connect();
+
+    await expect(firstRun.put('catalog.json', new Uint8Array([1]))).rejects.toThrow('cancelled');
+    expect(fetch).toHaveBeenCalledTimes(3);
+    await expect(session.storage.list('')).resolves.toEqual([]);
+    expect(new Headers(fetch.mock.calls[3]![1].headers).get('authorization')).toBe('Bearer second-token');
+  });
+
+  it.each([true, false])(
+    'retries a stale cached token during account verification (interactive=%s)',
+    async (interactive) => {
+      const { session, authorize, fetch, clearToken } = setup(account);
+      authorize.mockResolvedValueOnce('stale-token').mockResolvedValueOnce('valid-token');
+      fetch
+        .mockResolvedValueOnce(new Response(null, { status: 401 }))
+        .mockResolvedValueOnce(about())
+        .mockResolvedValueOnce(Response.json({ files: [] }));
+      if (interactive) {
+        await expect(session.connect()).resolves.toEqual({ email: account.email });
+      } else {
+        await expect(session.storage.list('')).resolves.toEqual([]);
+      }
+      expect(authorize.mock.calls).toEqual([
+        [account.email, interactive],
+        [account.email, interactive],
+      ]);
+      expect(clearToken).toHaveBeenCalledExactlyOnceWith('stale-token');
+    },
+  );
+
   it('skips network activity for already-aborted work and revokes access to a dead generation', async () => {
     const { session, authorize, fetch, lifetime } = setup(account);
     await expect(session.storage.list('', AbortSignal.abort())).rejects.toThrow('cancelled');

@@ -6,7 +6,7 @@ export default definePlugin({
   activate(ctx) {
     ctx.ui.registerRoute('main', DriveAccountScreen);
     const drive = ctx.services.googleDrive;
-    if (drive) ctx.sync.registerProvider('drive', drive.storage);
+    if (drive) ctx.sync.registerProvider('drive', () => drive.storage);
   },
 });
 

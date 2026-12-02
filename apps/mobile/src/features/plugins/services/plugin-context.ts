@@ -773,7 +773,6 @@ function createPluginSync(
   track: (cleanup: () => void) => Disposable,
 ): SyncAPI {
   const manifest = entry.plugin.manifest;
-  const requiredMethods = ['testConnection', 'stat', 'list', 'get', 'put', 'delete'] as const;
   return {
     registerProvider(id, driver) {
       live();
@@ -783,24 +782,32 @@ function createPluginSync(
       if (!manifest.contributes.syncProviders.some((item) => item.id === id)) {
         throw new LunarPluginError('INVALID_ARGUMENT', `Sync provider "${id}" is not declared in the manifest`);
       }
-      if (typeof driver !== 'object' || driver === null) {
-        throw new LunarPluginError('INVALID_ARGUMENT', 'Sync driver must be an object');
-      }
-      for (const method of requiredMethods) {
-        if (typeof (driver as unknown as Record<string, unknown>)[method] !== 'function') {
-          throw new LunarPluginError('INVALID_ARGUMENT', `Sync driver is missing "${method}"`);
-        }
-      }
       if (generation.syncProviders.has(id)) {
         throw new LunarPluginError('INVALID_ARGUMENT', `Sync provider "${id}" is already registered`);
       }
-      generation.syncProviders.set(id, driver as SyncStorageDriver);
+      if (typeof driver !== 'function') validateSyncStorageDriver(driver);
+      generation.syncProviders.set(
+        id,
+        typeof driver === 'function' ? () => validateSyncStorageDriver(driver()) : () => driver,
+      );
       host.notify();
       return track(() => {
         generation.syncProviders.delete(id);
       });
     },
   };
+}
+
+function validateSyncStorageDriver(driver: SyncStorageDriver): SyncStorageDriver {
+  if (typeof driver !== 'object' || driver === null) {
+    throw new LunarPluginError('INVALID_ARGUMENT', 'Sync driver must be an object');
+  }
+  for (const method of ['testConnection', 'stat', 'list', 'get', 'put', 'delete'] as const) {
+    if (typeof driver[method] !== 'function') {
+      throw new LunarPluginError('INVALID_ARGUMENT', `Sync driver is missing "${method}"`);
+    }
+  }
+  return driver;
 }
 
 function formatLog(message: string, details: readonly unknown[]): string {

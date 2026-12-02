@@ -627,7 +627,8 @@ export interface SyncStorageDriver {
 
 /** Registers custom cloud sync storage providers declared under `contributes.syncProviders`. */
 export interface SyncAPI {
-  registerProvider(id: string, driver: SyncStorageDriver): Disposable;
+  /** A factory is resolved once per sync run so its driver can be bound to a connection. */
+  registerProvider(id: string, driver: SyncStorageDriver | (() => SyncStorageDriver)): Disposable;
 }
 
 export interface HostServicesAPI {
@@ -647,7 +648,7 @@ export interface GoogleDriveAPI {
   connect(): Promise<GoogleDriveConnection | undefined>;
   /** Revokes Drive app data authorization and removes the local connection. */
   disconnect(): Promise<void>;
-  /** Storage in the connected account's Drive app data folder. */
+  /** Storage bound to the current connection. Read this property for each sync run. */
   readonly storage: SyncStorageDriver;
 }
 

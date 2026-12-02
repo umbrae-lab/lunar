@@ -25,22 +25,28 @@ interface Access {
 }
 
 export class GoogleDriveSession implements GoogleDriveAPI {
-  readonly storage: SyncStorageDriver;
+  private readonly driver = new GoogleDriveSyncDriver((url, init) => this.request(url, init));
   private access?: Access;
   private refreshing?: Promise<Access>;
   private changing = false;
   private transfers = new AbortController();
 
-  constructor(private readonly options: GoogleDriveSessionOptions) {
-    const driver = new GoogleDriveSyncDriver((url, init) => this.request(url, init));
-    this.storage = {
-      testConnection: (signal) => this.transfer(signal, (active) => driver.testConnection(active)),
-      stat: (path, signal) => this.transfer(signal, (active) => driver.stat(path, active)),
-      list: (prefix, signal) => this.transfer(signal, (active) => driver.list(prefix, active)),
-      get: (path, options) => this.transfer(options?.signal, (signal) => driver.get(path, { ...options, signal })),
+  constructor(private readonly options: GoogleDriveSessionOptions) {}
+
+  get storage(): SyncStorageDriver {
+    // A sync run keeps its driver even while it is working with local data.
+    // Its next remote operation must still belong to the original account.
+    const connection = this.transfers.signal;
+    const driver = this.driver;
+    return {
+      testConnection: (signal) => this.transfer(connection, signal, (active) => driver.testConnection(active)),
+      stat: (path, signal) => this.transfer(connection, signal, (active) => driver.stat(path, active)),
+      list: (prefix, signal) => this.transfer(connection, signal, (active) => driver.list(prefix, active)),
+      get: (path, options) =>
+        this.transfer(connection, options?.signal, (signal) => driver.get(path, { ...options, signal })),
       put: (path, data, options) =>
-        this.transfer(options?.signal, (signal) => driver.put(path, data, { ...options, signal })),
-      delete: (path, signal) => this.transfer(signal, (active) => driver.delete(path, active)),
+        this.transfer(connection, options?.signal, (signal) => driver.put(path, data, { ...options, signal })),
+      delete: (path, signal) => this.transfer(connection, signal, (active) => driver.delete(path, active)),
     };
   }
 
@@ -54,12 +60,10 @@ export class GoogleDriveSession implements GoogleDriveAPI {
   async connect(): Promise<GoogleDriveConnection | undefined> {
     return this.changeConnection(async () => {
       const previous = await this.options.readAccount();
+      const result = await this.authorizeVerified(previous?.email ?? null, true, this.options.lifetime);
       this.assertLive();
-      const token = await this.options.authorize(previous?.email ?? null, true);
-      this.assertLive();
-      if (!token) return undefined;
-      const account = await this.identify(token);
-      this.assertLive();
+      if (!result) return undefined;
+      const { account, token } = result;
       if (previous && account.permissionId !== previous.permissionId) {
         throw new Error('Google Drive returned a different account. Disconnect the previous account first.');
       }
@@ -96,12 +100,13 @@ export class GoogleDriveSession implements GoogleDriveAPI {
   }
 
   private async transfer<T>(
+    connection: AbortSignal,
     signal: AbortSignal | undefined,
     operation: (signal: AbortSignal) => Promise<T>,
   ): Promise<T> {
     if (this.changing) throw new Error('Wait for the Google Drive connection change to finish.');
     const controller = new AbortController();
-    const sources = [this.options.lifetime, this.transfers.signal, signal];
+    const sources = [this.options.lifetime, connection, signal];
     const abort = () => controller.abort();
     for (const source of sources) {
       if (source?.aborted) abort();
@@ -118,11 +123,13 @@ export class GoogleDriveSession implements GoogleDriveAPI {
   }
 
   private async request(url: string, init: RequestInit): Promise<Response> {
+    assertNotAborted(init.signal);
     let access = await this.getAccess();
     assertNotAborted(init.signal);
     let response = await this.fetchAuthorized(url, init, access.value);
     if (response.status === 401) {
       if (response.body) void response.body.cancel().catch(() => undefined);
+      assertNotAborted(init.signal);
       access = await this.getAccess(access);
       assertNotAborted(init.signal);
       response = await this.fetchAuthorized(url, init, access.value);
@@ -134,6 +141,7 @@ export class GoogleDriveSession implements GoogleDriveAPI {
     this.assertLive();
     if (this.changing) throw new Error('Wait for the Google Drive connection change to finish.');
     if (this.access && this.access !== rejected && this.access.expiresAt > Date.now()) return this.access;
+    if (rejected && this.access === rejected) this.access = undefined;
     if (this.refreshing) return this.refreshing;
     const refreshing = this.refresh(rejected);
     this.refreshing = refreshing;
@@ -147,24 +155,45 @@ export class GoogleDriveSession implements GoogleDriveAPI {
   }
 
   private async refresh(rejected?: Access): Promise<Access> {
+    const connection = this.transfers.signal;
     const previous = await this.options.readAccount();
     if (!previous) throw new Error('Connect Google Drive in the plugin before syncing.');
     if (rejected) await this.options.clearToken(rejected.value);
-    this.assertLive();
-    const token = await this.options.authorize(previous.email, false);
-    this.assertLive();
-    if (!token) throw new Error('Reconnect Google Drive in the plugin to continue syncing.');
-    const account = await this.transfer(undefined, (signal) => this.identify(token, signal));
+    const result = await this.transfer(connection, undefined, (signal) =>
+      this.authorizeVerified(previous.email, false, signal),
+    );
+    if (!result) throw new Error('Reconnect Google Drive in the plugin to continue syncing.');
+    const { account, token } = result;
     if (account.permissionId !== previous.permissionId) {
       throw new Error('Google Drive returned a different account. Reconnect in the plugin.');
     }
     return this.makeAccess(token);
   }
 
-  private async identify(token: string, signal = this.options.lifetime): Promise<GoogleDriveAccount> {
+  private async authorizeVerified(
+    email: string | null,
+    interactive: boolean,
+    signal: AbortSignal,
+  ): Promise<{ account: GoogleDriveAccount; token: string } | undefined> {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      assertNotAborted(signal);
+      const token = await this.options.authorize(email, interactive);
+      assertNotAborted(signal);
+      if (!token) return undefined;
+
+      const account = await this.identify(token, signal);
+      assertNotAborted(signal);
+      if (account) return { account, token };
+      if (attempt === 0) await this.options.clearToken(token);
+    }
+    throw new Error('Google Drive could not verify the account. Reconnect in the plugin.');
+  }
+
+  private async identify(token: string, signal: AbortSignal): Promise<GoogleDriveAccount | undefined> {
     const response = await this.fetchAuthorized(ABOUT, { signal }, token);
     if (!response.ok) {
       if (response.body) void response.body.cancel().catch(() => undefined);
+      if (response.status === 401) return undefined;
       throw new Error(`Google Drive could not verify the account (HTTP ${response.status}).`);
     }
     const result = (await response.json()) as { user?: { emailAddress?: string; permissionId?: string } };

@@ -31,7 +31,7 @@ export class PluginGeneration {
   /** Keyed by the manifest download id. */
   readonly downloadHandlers = new Map<string, DownloadHandler>();
   /** Keyed by the manifest sync provider id. */
-  readonly syncProviders = new Map<string, SyncStorageDriver>();
+  readonly syncProviders = new Map<string, () => SyncStorageDriver>();
   /** What the plugin set for its `reader.floating` entries, keyed by entry id. */
   readonly floating = new Map<string, FloatingActionState>();
   readonly readerListeners = new Map<ReaderEventName, Set<(payload: unknown) => void>>();

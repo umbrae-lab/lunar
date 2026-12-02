@@ -683,10 +683,12 @@ export class PluginHost {
       throw new LunarPluginError('CAPABILITY_UNAVAILABLE', 'The sync provider plugin could not start');
     }
     const generation = this.entries.get(pluginId)?.generation;
-    const driver = generation?.syncProviders.get(providerId);
-    if (!generation || !driver) {
+    const resolve = generation?.syncProviders.get(providerId);
+    if (!generation || !resolve) {
       throw new LunarPluginError('CAPABILITY_UNAVAILABLE', `No sync storage driver is registered for "${providerId}"`);
     }
+    const driver = resolve();
+    generation.assertLive();
     return {
       testConnection(signal) {
         generation.assertLive();
