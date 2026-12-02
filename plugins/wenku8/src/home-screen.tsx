@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { usePlugin, useT, useTheme, type Translate } from '@umbrae-labs/lunar-plugin-sdk';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { usePlugin, useT, type Translate } from '@umbrae-labs/lunar-plugin-sdk';
 import {
   Button,
   EmptyState,
@@ -7,43 +7,50 @@ import {
   Pressable,
   Row,
   ScrollArea,
-  Spinner,
   Stack,
-  Surface,
   Text,
   TextField,
 } from '@umbrae-labs/lunar-plugin-sdk/ui';
 
 import { coverUrl, parseBookId, Wenku8Client } from './client';
 import type { Wenku8FeedSection } from './models';
+import { CoverFrame, errorMessage, LoadingView, SectionHeader } from './parts';
 
 /** Book covers are portrait, and the grid keeps every card on one baseline. */
 const COVER_ASPECT_RATIO = 2 / 3;
 const COLUMN_COUNT = 3;
 
+type FeedState =
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'ready'; readonly sections: readonly Wenku8FeedSection[] }
+  | { readonly kind: 'failed'; readonly message: string };
+
 export function HomeScreen() {
   const t = useT();
   const ctx = usePlugin();
   const client = useMemo(() => new Wenku8Client(ctx.network), [ctx.network]);
+  const request = useRef<AbortController | undefined>(undefined);
   const [bookId, setBookId] = useState('');
-  const [sections, setSections] = useState<readonly Wenku8FeedSection[]>([]);
-  const [busy, setBusy] = useState(true);
   const [searchError, setSearchError] = useState('');
-  const [feedError, setFeedError] = useState('');
+  const [feed, setFeed] = useState<FeedState>({ kind: 'loading' });
 
   useEffect(() => {
     void loadFeed();
-  }, []);
+    return () => request.current?.abort();
+  }, [client]);
 
   async function loadFeed() {
-    setBusy(true);
-    setFeedError('');
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setFeed({ kind: 'loading' });
     try {
-      setSections(await client.feed());
+      const sections = await client.feed(controller.signal);
+      if (!controller.signal.aborted) setFeed({ kind: 'ready', sections });
     } catch (reason) {
-      setFeedError(errorMessage(reason));
-    } finally {
-      setBusy(false);
+      if (controller.signal.aborted) return;
+      setFeed({ kind: 'failed', message: errorMessage(reason) });
+      ctx.ui.toast(t('feed.failed'), 'danger');
     }
   }
 
@@ -63,63 +70,31 @@ export function HomeScreen() {
   }
 
   const openBook = (id: string) => ctx.ui.openRoute('book', { id });
+  const retry = { label: t('feed.retry'), onPress: () => void loadFeed() };
 
-  if (busy) {
-    return (
-      <Stack padding="lg" gap="lg" style={{ flex: 1 }}>
-        <SearchBar value={bookId} error={searchError} onChangeText={updateBookId} onSubmit={submitId} />
-        <Stack align="center" justify="center" gap="md" style={{ flex: 1 }}>
-          <Spinner size="md" />
-          <Text size="sm" tone="muted" align="center">
-            {t('search.loading')}
-          </Text>
-        </Stack>
-      </Stack>
-    );
-  }
-
-  if (sections.length === 0) {
-    return (
-      <Stack padding="lg" gap="lg" style={{ flex: 1 }}>
-        <SearchBar value={bookId} error={searchError} onChangeText={updateBookId} onSubmit={submitId} />
-        <Stack align="center" justify="center" style={{ flex: 1 }}>
-          <EmptyState
-            icon="search"
-            title={t('feed.empty')}
-            description={feedError || undefined}
-            action={{ label: t('feed.retry'), onPress: () => void loadFeed() }}
-          />
-        </Stack>
-        <Text size="xs" tone="muted" align="center">
-          {t('state.notice')}
-        </Text>
-      </Stack>
-    );
+  let content: ReactNode;
+  if (feed.kind === 'loading') {
+    content = <LoadingView label={t('feed.loading')} />;
+  } else if (feed.kind === 'failed') {
+    content = <EmptyState icon="info" title={t('feed.failed')} description={feed.message} action={retry} />;
+  } else if (feed.sections.length === 0) {
+    content = <EmptyState icon="book" title={t('feed.empty')} action={retry} />;
+  } else {
+    content = feed.sections.map((section) => <FeedSectionView key={section.id} section={section} onOpen={openBook} />);
   }
 
   return (
     <ScrollArea padding="lg" gap="xl">
       <SearchBar value={bookId} error={searchError} onChangeText={updateBookId} onSubmit={submitId} />
-      {sections.map((section) => (
-        <FeedSectionView key={section.id} section={section} onOpen={openBook} />
-      ))}
-      {Boolean(feedError) && (
-        <Surface tone="secondary" padding="md">
-          <Stack gap="sm">
-            <Text tone="danger">{feedError}</Text>
-            <Button variant="ghost" onPress={() => setFeedError('')}>
-              {t('state.dismiss')}
-            </Button>
-          </Stack>
-        </Surface>
-      )}
-      <Text size="xs" tone="muted" style={{ paddingBottom: 8 }}>
+      {content}
+      <Text size="xs" tone="muted">
         {t('state.notice')}
       </Text>
     </ScrollArea>
   );
 }
 
+/** The field and its button share one row; the line below shows either the hint or the error. */
 function SearchBar({
   value,
   error,
@@ -143,20 +118,13 @@ function SearchBar({
             onSubmit={onSubmit}
           />
         </Stack>
-        <Button disabled={!value.trim()} onPress={onSubmit}>
+        <Button icon="search" disabled={!value.trim()} onPress={onSubmit}>
           {t('search.submit')}
         </Button>
       </Row>
-      {Boolean(error) && (
-        <Stack gap="xs" style={{ paddingLeft: 4 }}>
-          <Text size="xs" tone="danger">
-            {error}
-          </Text>
-          <Text size="xs" tone="muted">
-            {t('search.idHint')}
-          </Text>
-        </Stack>
-      )}
+      <Text size="xs" tone={error ? 'danger' : 'muted'} style={{ paddingLeft: 4, paddingRight: 4 }}>
+        {error || t('search.hint')}
+      </Text>
     </Stack>
   );
 }
@@ -169,35 +137,25 @@ function FeedSectionView({
   readonly onOpen: (id: string) => void;
 }) {
   const t = useT();
-  const theme = useTheme();
   const rows = useMemo(() => chunkRows(section.books, COLUMN_COUNT), [section.books]);
 
   return (
-    <Stack gap="md">
-      <Text size="lg" weight="semibold">
-        {sectionLabel(t, section)}
-      </Text>
+    <Stack gap="sm">
+      <SectionHeader title={sectionLabel(t, section)} count={t('feed.count', { count: section.books.length })} />
       <Stack gap="lg">
         {rows.map((row, rowIndex) => (
           <Row key={rowIndex} gap="md" align="start">
             {row.map((book) => (
               <Stack key={book.id} style={{ flex: 1 }}>
                 <Pressable accessibilityLabel={book.title} onPress={() => onOpen(book.id)}>
-                  <Stack
-                    style={{
-                      borderRadius: 8,
-                      overflow: 'hidden',
-                      backgroundColor: theme.colors.surfaceSecondary,
-                      borderWidth: 0.5,
-                      borderColor: theme.colors.border,
-                    }}>
+                  <CoverFrame>
                     <Image
                       source={{ uri: coverUrl(book.id) }}
                       aspectRatio={COVER_ASPECT_RATIO}
                       rounded="md"
                       style={{ width: '100%' }}
                     />
-                  </Stack>
+                  </CoverFrame>
                   <Text size="xs" weight="medium" numberOfLines={2} style={{ marginTop: 8, lineHeight: 17 }}>
                     {book.title}
                   </Text>
@@ -228,8 +186,4 @@ function sectionLabel(t: Translate, section: Wenku8FeedSection): string {
   const key = `feed.${section.id}`;
   const translated = t(key);
   return translated === key ? section.title : translated;
-}
-
-function errorMessage(reason: unknown): string {
-  return reason instanceof Error ? reason.message : String(reason);
 }

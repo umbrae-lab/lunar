@@ -5,10 +5,10 @@ Browses the public Wenku8 catalogue, opens a book by ID or book link, and import
 ## Use
 
 1. Enable the plugin and open its **Wenku8** route from plugin management.
-2. The page opens on the public home sections — **最近更新**, **新书风云榜**, **今日热榜** and **每周书单** — shown as covers; tap one to open its details.
-3. Enter a book ID or paste a Wenku8 book page link, then press **打开**.
-4. The detail page opens as its own screen with the cover, author, status, last update, tags, heat grades, description, and the volume list. The host header goes back to the list.
-5. Tap a volume’s download icon and confirm. The row shows chapter progress and offers pause, resume, and retry. During EPUB packaging and import, the row shows a spinner.
+2. The page opens on the public home sections — **最近更新**, **新书风云榜**, **今日热榜** and **每周书单** — shown as cover grids with the book count beside each title; tap one to open its details. A failed load shows a retry action.
+3. Enter a book ID, or paste a Wenku8 book, catalogue or chapter link (also inside shared text), then press **打开**.
+4. The detail page opens as its own screen with the cover and one icon row each for author, imprint, status, last update (formatted for the app language), adaptation and heat grades, followed by genre tags, the description and the volume list with chapter counts. The host header goes back to the list.
+5. Tap a volume’s download icon and confirm, or use **全部下载** to queue every volume that is not downloaded yet and resume paused or failed ones. The row shows chapter progress and offers pause, resume, and retry; during EPUB packaging and import it shows a spinner, and an imported volume shows a check that opens Lunar’s downloads page.
 
 The plugin registers two routes: `main` for the list and `book` for the detail page. The detail route is declared `hidden`, so it only appears as a navigation target inside the plugin, and it needs the `id` parameter.
 
