@@ -1,0 +1,428 @@
+import type { NetworkAPI, NetworkResponse } from '@umbrae-labs/lunar-plugin-sdk';
+
+import { attribute, extractDiv, plainText } from './html';
+import type {
+  DownloadedImage,
+  Wenku8Book,
+  Wenku8BookDetail,
+  Wenku8ChapterContent,
+  Wenku8ChapterRef,
+  Wenku8ContentBlock,
+  Wenku8FeedBook,
+  Wenku8FeedSection,
+  Wenku8Volume,
+} from './models';
+
+const DEFAULT_ORIGINS = ['https://www.wenku8.cc', 'https://www.wenku8.net'];
+
+/** Sections of the WAP home page, keyed by the source's own title. */
+const FEED_SECTIONS: Readonly<Record<string, string>> = {
+  最近更新: 'lastupdate',
+  新书风云榜: 'postdate',
+  今日热榜: 'dayvisit',
+  每周书单: 'weekly',
+};
+
+/** Home page order: what the user came for first, editorial lists last. */
+const FEED_ORDER = ['lastupdate', 'postdate', 'dayvisit', 'weekly'];
+
+/** The WAP reader serves one chapter in pages; this size returns it in one response. */
+const WAP_PAGE_SIZE = 20_000;
+
+/** Guard against a damaged pagination counter turning into an endless catalog walk. */
+const MAX_CATALOG_PAGES = 40;
+
+/** Accepts a book ID or a book page URL from either known Wenku8 mirror. */
+export function parseBookId(value: string): string | undefined {
+  const input = value.trim();
+  if (/^[1-9]\d*$/.test(input)) return input;
+
+  let url: URL;
+  try {
+    url = new URL(input);
+  } catch {
+    return undefined;
+  }
+  if (
+    !['https:', 'http:'].includes(url.protocol) ||
+    !/^(www\.)?wenku8\.(cc|net)$/.test(url.hostname) ||
+    url.port ||
+    url.username ||
+    url.password
+  ) {
+    return undefined;
+  }
+  const id =
+    url.pathname === '/wap/article/articleinfo.php'
+      ? url.searchParams.get('id')
+      : /^\/book\/([1-9]\d*)\.htm$/.exec(url.pathname)?.[1];
+  return id && /^[1-9]\d*$/.test(id) ? id : undefined;
+}
+
+export interface BookLoadOptions {
+  readonly signal?: AbortSignal;
+  readonly onCatalogProgress?: (page: number, pages: number) => void;
+}
+
+export class Wenku8Client {
+  /** The desktop reader sits behind a bot challenge on some networks; stop retrying once it fails. */
+  private desktopReaderBlocked = false;
+  /** The mirror that answered last; one origin is often blocked where the other is not. */
+  private activeOrigin = 0;
+
+  constructor(
+    private readonly network: Pick<NetworkAPI, 'request'>,
+    private readonly origins: readonly string[] = DEFAULT_ORIGINS,
+  ) {}
+
+  /** The WAP home page sections: recently updated, new books, hot books and the weekly list. */
+  async feed(signal?: AbortSignal): Promise<readonly Wenku8FeedSection[]> {
+    return parseFeed(await this.get('/wap/', signal));
+  }
+
+  async getBook(id: string, options: BookLoadOptions = {}): Promise<Wenku8BookDetail> {
+    const book = await this.detail(id, options.signal);
+    const volumes = await this.catalog(id, options);
+    if (volumes.length === 0) throw new Error(`书籍 ${id} 没有公开目录。`);
+    return { book, volumes };
+  }
+
+  async getChapter(bookId: string, chapterId: string, signal?: AbortSignal): Promise<Wenku8ChapterContent> {
+    const content =
+      (await this.desktopChapter(bookId, chapterId, signal)) ?? (await this.wapChapter(bookId, chapterId, signal));
+    if (content.blocks.length === 0 && !content.illustrationsOnly) {
+      throw new Error(`章节 ${chapterId} 没有公开正文。`);
+    }
+    return content;
+  }
+
+  async getImage(url: string, signal?: AbortSignal): Promise<DownloadedImage> {
+    const normalized = normalizeImageUrl(url);
+    const candidates = [...new Set([normalized, fallbackImageUrl(normalized)])];
+    let failure: unknown;
+    for (const candidate of candidates) {
+      try {
+        const response = await this.request(candidate, signal, 'bytes');
+        const contentType = response.headers['content-type']?.split(';')[0]?.toLowerCase();
+        const format = imageFormat(contentType, response.bytes);
+        if (!format) throw new Error(`不支持的图片格式：${candidate}`);
+        return { url: candidate, bytes: response.bytes, ...format };
+      } catch (error) {
+        if (isCancellation(error)) throw error;
+        failure = error;
+      }
+    }
+    throw failure;
+  }
+
+  /** The desktop book page carries status, tags, heat and length; the WAP page is the fallback. */
+  private async detail(id: string, signal?: AbortSignal): Promise<Wenku8Book> {
+    const book = parseBookDetail(await this.get(`/book/${id}.htm?charset=utf-8`, signal), id);
+    if (book.title) return book;
+    const fallback = parseWapBookDetail(await this.get(`/wap/article/articleinfo.php?id=${id}`, signal), id);
+    if (fallback.title) return fallback;
+    throw new Error(`找不到书籍 ID ${id}，请检查编号。`);
+  }
+
+  /** The WAP catalog paginates by chapter; every page after the first appends to the same volumes. */
+  private async catalog(id: string, options: BookLoadOptions): Promise<readonly Wenku8Volume[]> {
+    const pages: string[] = [];
+    let total = 1;
+    for (let page = 1; page <= total; page++) {
+      if (page > MAX_CATALOG_PAGES) throw new Error('目录页数异常，已停止读取。');
+      const html = await this.get(`/wap/article/readbook.php?aid=${id}&page=${page}`, options.signal);
+      pages.push(html);
+      total = Math.max(total, pageCount(html) ?? 1);
+      options.onCatalogProgress?.(page, total);
+    }
+    return parseCatalogPages(pages, id);
+  }
+
+  /** Returns undefined when the desktop reader is unavailable, so the caller can use the WAP text. */
+  private async desktopChapter(
+    bookId: string,
+    chapterId: string,
+    signal?: AbortSignal,
+  ): Promise<Wenku8ChapterContent | undefined> {
+    if (this.desktopReaderBlocked) return undefined;
+    try {
+      const content = parseChapter(
+        await this.get(`/modules/article/reader.php?aid=${bookId}&cid=${chapterId}&charset=utf-8`, signal),
+      );
+      // An empty chapter is not a blocked one: keep the desktop reader for the next chapter.
+      if (content.blocks.length > 0) return content;
+      return undefined;
+    } catch (error) {
+      if (isCancellation(error)) throw error;
+      this.desktopReaderBlocked = true;
+      return undefined;
+    }
+  }
+
+  private async wapChapter(bookId: string, chapterId: string, signal?: AbortSignal): Promise<Wenku8ChapterContent> {
+    const path = `/wap/article/readchapter.php?aid=${bookId}&cid=${chapterId}&psize=${WAP_PAGE_SIZE}`;
+    const first = await this.get(`${path}&page=1`, signal);
+    const total = pageCount(first) ?? 1;
+    const blocks: Wenku8ContentBlock[] = [...parseWapChapter(first).blocks];
+    for (let page = 2; page <= total; page++) {
+      blocks.push(...parseWapChapter(await this.get(`${path}&page=${page}`, signal)).blocks);
+    }
+    // The WAP reader replaces illustration-only chapters with a notice pointing at the desktop site.
+    if (blocks.every((block) => block.type === 'text' && /纯图片内容|点击转跳主站看图/.test(block.text))) {
+      return { blocks: [], illustrationsOnly: true };
+    }
+    return { blocks };
+  }
+
+  /** Mirrors serve the same pages; the first one that answers keeps the traffic. */
+  private async get(path: string, signal?: AbortSignal): Promise<string> {
+    const ordered = [
+      this.origins[this.activeOrigin]!,
+      ...this.origins.filter((_, index) => index !== this.activeOrigin),
+    ];
+    let failure: unknown;
+    for (const origin of ordered) {
+      try {
+        const body = await this.fetchText(`${origin}${path}`, signal);
+        this.activeOrigin = this.origins.indexOf(origin);
+        return body;
+      } catch (error) {
+        if (isCancellation(error)) throw error;
+        failure = error;
+      }
+    }
+    throw failure;
+  }
+
+  private async fetchText(url: string, signal?: AbortSignal): Promise<string> {
+    const response = await this.request(url, signal);
+    if (/^<html><body><h1>Welcome<\/h1>/.test(response.body)) return '';
+    if (/Just a moment\.\.\.|_cf_chl_opt/.test(response.body)) {
+      throw new Error('站点要求人机验证，请稍后重试。');
+    }
+    return response.body;
+  }
+
+  private async request(
+    url: string,
+    signal?: AbortSignal,
+    responseType: 'text' | 'bytes' = 'text',
+  ): Promise<NetworkResponse> {
+    const response = await this.network.request({ url, signal, responseType, timeoutMs: 30_000 });
+    if (response.status < 200 || response.status >= 300) {
+      throw new Error(`Wenku8 请求失败（HTTP ${response.status}）。`);
+    }
+    return response;
+  }
+}
+
+export function parseFeed(html: string): readonly Wenku8FeedSection[] {
+  const sections: Wenku8FeedSection[] = [];
+  const markers = [...html.matchAll(/【([^】]{1,20})】/g)];
+  markers.forEach((marker, index) => {
+    const title = marker[1]!.trim();
+    const body = html.slice((marker.index ?? 0) + marker[0].length, markers[index + 1]?.index ?? html.length);
+    const books: Wenku8FeedBook[] = [];
+    for (const link of body.matchAll(/articleinfo\.php\?id=(\d+)">([^<]*)<\/a>/g)) {
+      const bookTitle = plainText(link[2]!);
+      if (bookTitle) books.push({ id: link[1]!, title: bookTitle });
+    }
+    // A renamed section keeps its books; the plugin then shows the source's own title.
+    if (books.length > 0) sections.push({ id: FEED_SECTIONS[title] ?? title, title, books });
+  });
+  return sections.sort((left, right) => feedRank(left.id) - feedRank(right.id));
+}
+
+function feedRank(id: string): number {
+  const index = FEED_ORDER.indexOf(id);
+  return index < 0 ? FEED_ORDER.length : index;
+}
+
+export function parseBookDetail(html: string, id: string): Wenku8Book {
+  if (/该文章不存在|出现错误！/.test(html)) return { id, title: '', author: '', description: '' };
+  const content = extractDiv(html, 'content') || html;
+  const heading = /<td width="90%"[\s\S]{0,400}?<b>([\s\S]*?)<\/b>/i.exec(content)?.[1];
+  const fallbackTitle = plainText(/<title>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? '').split(' - ')[0] ?? '';
+  const title = plainText(heading ?? '') || fallbackTitle;
+  if (!title) return { id, title: '', author: '', description: '' };
+  return {
+    id,
+    title,
+    author: field(content, '小说作者'),
+    description: description(content),
+    coverUrl: coverOf(content) ?? coverUrl(id),
+    category: field(content, '文库分类'),
+    status: field(content, '文章状态'),
+    updatedAt: field(content, '最后更新'),
+    lengthChars: numberField(content, '全文长度'),
+    tags: tags(content),
+    heat: grade(content, '作品热度'),
+    risingHeat: grade(content, '当前热度上升指数为'),
+    anime: /本作已动画化/.test(content),
+  };
+}
+
+export function parseWapBookDetail(html: string, id: string): Wenku8Book {
+  const title = plainText(/<b>([\s\S]*?)<\/b><br\/>/.exec(html)?.[1] ?? '');
+  if (!title) return { id, title: '', author: '', description: '' };
+  const description = /\[作品简介\]<br\/>\s*([\s\S]*?)<br\/>/i.exec(html)?.[1];
+  return {
+    id,
+    title,
+    author: plainText(/作者:<anchor>([\s\S]*?)<go/i.exec(html)?.[1] ?? ''),
+    description: plainText(description ?? ''),
+    coverUrl: coverOf(html) ?? coverUrl(id),
+    category: plainText(/类别:<a[^>]*>([\s\S]*?)<\/a>/i.exec(html)?.[1] ?? ''),
+    status: plainText(/状态:([^<]*)<br\/>/.exec(html)?.[1] ?? ''),
+    updatedAt: plainText(/更新:([^<]*)<br\/>/.exec(html)?.[1] ?? ''),
+    lengthChars: Number.parseInt(/字数:(\d+)/.exec(html)?.[1] ?? '', 10) || undefined,
+    tags: [],
+    anime: /本作已动画化/.test(html),
+  };
+}
+
+/** Catalog pages split volumes, so chapters append to the volume opened by an earlier page. */
+export function parseCatalogPages(pages: readonly string[], bookId: string): readonly Wenku8Volume[] {
+  const volumes: { title: string; chapters: Wenku8ChapterRef[] }[] = [];
+  for (const html of pages) {
+    for (const token of catalogTokens(html, bookId)) {
+      if (token.volume !== undefined) {
+        volumes.push({ title: token.volume, chapters: [] });
+        continue;
+      }
+      if (!token.chapter) continue;
+      if (volumes.length === 0) volumes.push({ title: '正文', chapters: [] });
+      volumes[volumes.length - 1]!.chapters.push(token.chapter);
+    }
+  }
+  return volumes.filter((volume) => volume.chapters.length > 0);
+}
+
+export function parseChapter(html: string): Wenku8ChapterContent {
+  const source = extractDiv(html, 'content').replace(/<ul\b[^>]*id=["']contentdp["'][^>]*>[\s\S]*?<\/ul>/gi, '');
+  return { blocks: textBlocks(source) };
+}
+
+/** The WAP reader wraps the chapter between a header and a footer jump anchor. */
+export function parseWapChapter(html: string): Wenku8ChapterContent {
+  const marker = '</anchor><br/>';
+  const start = html.indexOf(marker);
+  const end = html.lastIndexOf(marker);
+  if (start < 0 || end <= start) return { blocks: [] };
+  const body = html.slice(start + marker.length, end);
+  const navigation = body.lastIndexOf('<a href="readchapter.php');
+  return { blocks: textBlocks(navigation >= 0 ? body.slice(0, navigation) : body) };
+}
+
+export function normalizeImageUrl(value: string): string {
+  const url = new URL(value.trim(), value.trim().startsWith('/') ? 'https://pic.wenku8.com' : DEFAULT_ORIGINS[0]);
+  if (url.protocol === 'http:') url.protocol = 'https:';
+  return url.href;
+}
+
+export function coverUrl(id: string): string {
+  return `https://img.wenku8.com/image/${Math.floor(Number(id) / 1_000)}/${id}/${id}s.jpg`;
+}
+
+function textBlocks(source: string): readonly Wenku8ContentBlock[] {
+  const blocks: Wenku8ContentBlock[] = [];
+  const pushText = (html: string) => {
+    const text = plainText(html.split(/\[\d+\/\d+\]/)[0] ?? '');
+    if (text) blocks.push({ type: 'text', text });
+  };
+  let position = 0;
+  for (const match of source.matchAll(/<img\b[^>]*>|<br\s*\/?>/gi)) {
+    pushText(source.slice(position, match.index));
+    if (/^<img/i.test(match[0])) {
+      const url = attribute(match[0], 'src');
+      if (url) blocks.push({ type: 'image', url: normalizeImageUrl(url) });
+    }
+    position = match.index + match[0].length;
+  }
+  pushText(source.slice(position));
+  return blocks;
+}
+
+function catalogTokens(html: string, bookId: string): readonly { volume?: string; chapter?: Wenku8ChapterRef }[] {
+  const tokens: { volume?: string; chapter?: Wenku8ChapterRef }[] = [];
+  const expression =
+    /〖([^〗]{1,80})〗|<td\b[^>]*class=["']vcss["'][^>]*>([\s\S]*?)<\/td>|<a\b[^>]*\b(?:reader|readchapter)\.php\?[^>]*cid=\d+[^>]*>[\s\S]*?<\/a>/gi;
+  for (const match of html.matchAll(expression)) {
+    const volume = match[1] ?? match[2];
+    if (volume !== undefined) {
+      const title = plainText(volume);
+      if (title) tokens.push({ volume: title });
+      continue;
+    }
+    const href = attribute(match[0], 'href') ?? '';
+    const chapterId = new RegExp(`aid=${bookId}(?:&|&amp;)cid=(\\d+)`).exec(href)?.[1];
+    const title = plainText(match[0]);
+    if (chapterId && title) tokens.push({ chapter: { id: chapterId, title } });
+  }
+  return tokens;
+}
+
+function pageCount(html: string): number | undefined {
+  const total = Number.parseInt(/\[(\d+)\/(\d+)\]/.exec(html)?.[2] ?? '', 10);
+  return Number.isFinite(total) && total > 0 ? total : undefined;
+}
+
+function field(content: string, label: string): string {
+  return plainText(new RegExp(`${label}：([^<]*)`).exec(content)?.[1] ?? '');
+}
+
+function numberField(content: string, label: string): number | undefined {
+  const value = Number.parseInt(new RegExp(`${label}：(\\d+)`).exec(content)?.[1] ?? '', 10);
+  return Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+function tags(content: string): readonly string[] {
+  return field(content, '作品Tags').split(/\s+/).filter(Boolean);
+}
+
+function grade(content: string, label: string): string | undefined {
+  const value = new RegExp(`${label}：([^<，,]*)`).exec(content)?.[1]?.trim();
+  return value || undefined;
+}
+
+function description(content: string): string {
+  const matched = /内容简介[：:]\s*<\/span>\s*<br\s*\/?>\s*<span\b[^>]*>([\s\S]*?)<\/span>/i.exec(content)?.[1];
+  return plainText(matched ?? '');
+}
+
+function coverOf(content: string): string | undefined {
+  const url = /https?:\/\/img\.wenku8\.com\/image\/[^"'\s>]+/i.exec(content)?.[0];
+  return url ? normalizeImageUrl(url) : undefined;
+}
+
+function fallbackImageUrl(value: string): string {
+  const url = new URL(value);
+  if (url.hostname === 'pic.777743.xyz') url.hostname = 'pic.wenku8.com';
+  return url.href;
+}
+
+function isCancellation(error: unknown): boolean {
+  return (
+    (error instanceof Error && error.name === 'AbortError') ||
+    (typeof error === 'object' && error !== null && 'code' in error && error.code === 'CANCELLED')
+  );
+}
+
+function imageFormat(
+  contentType: string | undefined,
+  bytes: Uint8Array,
+): Pick<DownloadedImage, 'mediaType' | 'extension'> | undefined {
+  if (contentType === 'image/jpeg' || (bytes[0] === 0xff && bytes[1] === 0xd8)) {
+    return { mediaType: 'image/jpeg', extension: 'jpg' };
+  }
+  if (contentType === 'image/png' || (bytes[0] === 0x89 && bytes[1] === 0x50)) {
+    return { mediaType: 'image/png', extension: 'png' };
+  }
+  if (contentType === 'image/gif' || (bytes[0] === 0x47 && bytes[1] === 0x49)) {
+    return { mediaType: 'image/gif', extension: 'gif' };
+  }
+  if (contentType === 'image/webp' || (bytes[8] === 0x57 && bytes[9] === 0x45)) {
+    return { mediaType: 'image/webp', extension: 'webp' };
+  }
+  return undefined;
+}

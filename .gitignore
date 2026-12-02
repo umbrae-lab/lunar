@@ -48,5 +48,7 @@ yarn-error.*
 /rito-rn/
 
 /plugins/*
+!/plugins/lnovel/
+!/plugins/wenku8/
 
 .tmp/
