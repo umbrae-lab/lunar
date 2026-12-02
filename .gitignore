@@ -48,5 +48,9 @@ yarn-error.*
 /rito-rn/
 
 /plugins/*
+!/plugins/ask-book/
+!/plugins/google-drive/
+!/plugins/lnovel/
+!/plugins/wenku8/
 
 .tmp/
