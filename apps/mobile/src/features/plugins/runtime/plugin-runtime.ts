@@ -6,6 +6,7 @@ import { Platform } from 'react-native';
 import { Uniwind } from 'uniwind';
 
 import { getLunarDatabase } from '@/db';
+import { clearGoogleDriveAccount, googleDriveSessionFactory } from '@/features/sync';
 import { i18n } from '@/i18n';
 import { usePluginStore } from '@/stores';
 import type { InstalledPlugin, PluginNotice } from '../domain/installed-plugin';
@@ -87,6 +88,7 @@ function createPluginRuntime(): PluginRuntime {
     openRoute: () => undefined,
     configureCredential: async () => undefined,
     openDownloads: () => undefined,
+    openSyncSettings: () => undefined,
   };
   let connectedUi = disconnected;
   const ui: PluginUiBridge = {
@@ -95,6 +97,7 @@ function createPluginRuntime(): PluginRuntime {
     openRoute: (pluginId, pageId, params) => connectedUi.openRoute(pluginId, pageId, params),
     configureCredential: (pluginId, credentialId) => connectedUi.configureCredential(pluginId, credentialId),
     openDownloads: () => connectedUi.openDownloads(),
+    openSyncSettings: (providerId) => connectedUi.openSyncSettings(providerId),
   };
   const storage = lazyStorage();
   const recordsPromise = getLunarDatabase().then((database) => new SQLitePluginRecordRepository(database));
@@ -150,6 +153,7 @@ function createPluginRuntime(): PluginRuntime {
     },
     storage,
     network: createPluginNetwork((url, init) => fetch(url, init), streamingFetch),
+    googleDrive: Platform.OS === 'android' ? googleDriveSessionFactory() : undefined,
     credentials: {
       get: (pluginId, credentialId) => store.getState().credentials[pluginId]?.[credentialId],
       subscribe: (listener) =>
@@ -313,7 +317,10 @@ function createPluginRuntime(): PluginRuntime {
       await host.downloads.removePlugin(pluginId);
       await (await installer).uninstall(pluginId, keepData);
       // Keys go with the plugin even when its data stays: they were entered for that plugin alone.
-      await Promise.all([...credentialIds].map((id) => deletePluginSecret(pluginId, id).catch(() => undefined)));
+      await Promise.all([
+        ...[...credentialIds].map((id) => deletePluginSecret(pluginId, id).catch(() => undefined)),
+        ...(Platform.OS === 'android' ? [clearGoogleDriveAccount(pluginId).catch(() => undefined)] : []),
+      ]);
       installed = installed.filter((plugin) => plugin.id !== pluginId);
       store.getState().removePlugin(pluginId);
       sync();

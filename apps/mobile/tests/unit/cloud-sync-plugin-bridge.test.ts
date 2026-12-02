@@ -102,5 +102,80 @@ describe('plugin sync provider bridge', () => {
     registry.replaceAll([{ ...registration }]);
     expect(listener).toHaveBeenCalledTimes(1);
     expect(registry.list()).toBe(second);
+
+    // Gaining an account page is a visible change for the cloud sync screen.
+    const account = { read: async () => ({ state: 'disconnected' as const }), pageId: 'main' };
+    registry.replaceAll([{ ...registration, account }]);
+    expect(listener).toHaveBeenCalledTimes(2);
+    registry.replaceAll([{ ...registration, account: { ...account } }]);
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it('calls a driver factory once for each resolution and preserves that driver for the run', async () => {
+    const code = `
+      const { definePlugin } = require('@umbrae-labs/lunar-plugin-sdk');
+      let runs = 0;
+      module.exports = definePlugin({
+        activate(ctx) {
+          ctx.sync.registerProvider('account', () => {
+            const message = String(++runs);
+            return {
+              async testConnection() { return { ok: true, message }; },
+              async stat() {},
+              async list() { return []; },
+              async get() {},
+              async put() { return {}; },
+              async delete() {},
+            };
+          });
+        },
+      });
+    `;
+    const id = 'org.example.account-sync';
+    const installed = plugin(code, {
+      manifest: manifest({
+        id,
+        permissions: [{ name: 'sync.provider', reason: 'Provide an account sync backend' }],
+        contributes: {
+          slots: { 'app.route': [{ id: 'account', title: 'Account' }] },
+          syncProviders: [{ id: 'account', title: 'Account' }],
+        },
+      }),
+    });
+    const { host } = createTestHost();
+    host.setPlugins([{ plugin: installed, enabled: true }]);
+    expect(host.listSyncProviders()).toEqual([
+      { id: `plugin:${id}:account`, pluginId: id, localProviderId: 'account', title: 'Account', pageId: 'account' },
+    ]);
+
+    const firstRun = await host.resolveSyncProvider(id, 'account');
+    const secondRun = await host.resolveSyncProvider(id, 'account');
+    expect(await firstRun.testConnection()).toEqual({ ok: true, message: '1' });
+    expect(await secondRun.testConnection()).toEqual({ ok: true, message: '2' });
+    expect(await firstRun.testConnection()).toEqual({ ok: true, message: '1' });
+  });
+
+  it('opens cloud sync settings only for declared providers', async () => {
+    const code = `
+      const { definePlugin } = require('@umbrae-labs/lunar-plugin-sdk');
+      module.exports = definePlugin({ activate(ctx) { globalThis.__syncCtx = ctx; } });
+    `;
+    const id = 'org.example.open-sync';
+    const installed = plugin(code, {
+      manifest: manifest({
+        id,
+        permissions: [{ name: 'sync.provider', reason: 'Provide an account sync backend' }],
+        contributes: { syncProviders: [{ id: 'drive', title: 'Drive' }] },
+      }),
+    });
+    const { host, deps } = createTestHost();
+    host.setPlugins([{ plugin: installed, enabled: true }]);
+    await host.ensureActive(id);
+    const ctx = (globalThis as { __syncCtx?: { sync: { openSettings(id: string): void } } }).__syncCtx!;
+
+    ctx.sync.openSettings('drive');
+    expect(deps.ui.openSyncSettings).toHaveBeenCalledWith(`plugin:${id}:drive`);
+    expect(() => ctx.sync.openSettings('other')).toThrow(/not declared/);
+    expect(deps.ui.openSyncSettings).toHaveBeenCalledTimes(1);
   });
 });

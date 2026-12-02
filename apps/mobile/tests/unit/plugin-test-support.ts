@@ -236,6 +236,7 @@ export function createTestHost(patch: Partial<PluginHostDependencies> = {}) {
       openRoute: vi.fn(),
       configureCredential: vi.fn(async () => undefined),
       openDownloads: vi.fn(),
+      openSyncSettings: vi.fn(),
     },
     hostInfo: () => ({
       appVersion: '0.3.0',

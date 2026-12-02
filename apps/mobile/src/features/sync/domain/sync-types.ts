@@ -49,6 +49,27 @@ export interface SyncStorageDriver {
 
 export type SyncProviderKind = 'builtin' | 'plugin';
 
+/** Whether a provider that needs a signed-in account can sync right now. */
+export interface SyncProviderAccountStatus {
+  readonly state: 'connected' | 'disconnected' | 'reconnect';
+  readonly email?: string;
+}
+
+/** Lets the host show a provider's account without starting its plugin. */
+export interface SyncProviderAccount {
+  read(): Promise<SyncProviderAccountStatus>;
+  /** Plugin page where the user manages the account. */
+  readonly pageId?: string;
+}
+
+/** A manual sync was refused because the provider's account cannot authorize it. */
+export class SyncAccountRequiredError extends Error {
+  constructor(readonly state: Exclude<SyncProviderAccountStatus['state'], 'connected'>) {
+    super(state === 'reconnect' ? 'Reconnect the sync account to continue.' : 'Connect a sync account first.');
+    this.name = 'SyncAccountRequiredError';
+  }
+}
+
 export interface ExternalSyncProviderRegistration {
   /** Globally unique id, e.g. `plugin:<pluginId>:<providerId>`. */
   readonly id: string;
@@ -57,6 +78,7 @@ export interface ExternalSyncProviderRegistration {
   readonly title: string;
   readonly description?: string;
   readonly icon?: IconSource;
+  readonly account?: SyncProviderAccount;
   readonly resolveDriver: () => Promise<SyncStorageDriver>;
 }
 
@@ -67,6 +89,7 @@ export interface SyncProviderDescriptor {
   readonly description?: string;
   readonly icon: IconSource;
   readonly pluginId?: string;
+  readonly account?: SyncProviderAccount;
   readonly available: boolean;
 }
 

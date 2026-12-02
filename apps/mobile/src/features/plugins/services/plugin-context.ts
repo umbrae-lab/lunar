@@ -6,6 +6,7 @@ import type {
   DownloadHandler,
   DownloadsAPI,
   EnqueueOptions,
+  GoogleDriveAPI,
   HostInfo,
   JsonValue,
   LogAPI,
@@ -69,6 +70,10 @@ export const HOST_CAPABILITIES: Readonly<Record<string, number>> = Object.freeze
   'ui.markdown': 1,
 });
 
+export function pluginHostCapabilities(host: PluginHost): Readonly<Record<string, number>> {
+  return host.deps.googleDrive ? { ...HOST_CAPABILITIES, 'sync.googleDrive': 1 } : HOST_CAPABILITIES;
+}
+
 export const STORAGE_LIMITS = {
   keyLength: 200,
   valueBytes: 256 * 1024,
@@ -118,9 +123,10 @@ export function createPluginContext(host: PluginHost, entry: PluginEntry, genera
     return headers;
   };
 
+  let googleDrive: GoogleDriveAPI | undefined;
   const hostInfo: HostInfo = {
     sdkVersion: SDK_VERSION,
-    capabilities: HOST_CAPABILITIES,
+    capabilities: pluginHostCapabilities(host),
     get appVersion() {
       return host.deps.hostInfo().appVersion;
     },
@@ -302,6 +308,13 @@ export function createPluginContext(host: PluginHost, entry: PluginEntry, genera
     credentials: createPluginCredentials(host, entry, live, trackListener),
 
     services: {
+      get googleDrive() {
+        live();
+        if (!hasPermission(manifest, 'sync.googleDrive') || !hasPermission(manifest, 'sync.provider')) {
+          return undefined;
+        }
+        return (googleDrive ??= host.deps.googleDrive?.(plugin.id, generation.abort.signal));
+      },
       clipboard: {
         async setText(text) {
           live();
@@ -760,34 +773,49 @@ function createPluginSync(
   track: (cleanup: () => void) => Disposable,
 ): SyncAPI {
   const manifest = entry.plugin.manifest;
-  const requiredMethods = ['testConnection', 'stat', 'list', 'get', 'put', 'delete'] as const;
+  const requireDeclared = (id: string) => {
+    if (!hasPermission(manifest, 'sync.provider')) {
+      throw new LunarPluginError('PERMISSION_DENIED', 'The sync.provider permission is required');
+    }
+    if (!manifest.contributes.syncProviders.some((item) => item.id === id)) {
+      throw new LunarPluginError('INVALID_ARGUMENT', `Sync provider "${id}" is not declared in the manifest`);
+    }
+  };
   return {
+    openSettings(id) {
+      live();
+      requireDeclared(id);
+      host.deps.ui.openSyncSettings(`plugin:${entry.plugin.id}:${id}`);
+    },
     registerProvider(id, driver) {
       live();
-      if (!hasPermission(manifest, 'sync.provider')) {
-        throw new LunarPluginError('PERMISSION_DENIED', 'The sync.provider permission is required');
-      }
-      if (!manifest.contributes.syncProviders.some((item) => item.id === id)) {
-        throw new LunarPluginError('INVALID_ARGUMENT', `Sync provider "${id}" is not declared in the manifest`);
-      }
-      if (typeof driver !== 'object' || driver === null) {
-        throw new LunarPluginError('INVALID_ARGUMENT', 'Sync driver must be an object');
-      }
-      for (const method of requiredMethods) {
-        if (typeof (driver as unknown as Record<string, unknown>)[method] !== 'function') {
-          throw new LunarPluginError('INVALID_ARGUMENT', `Sync driver is missing "${method}"`);
-        }
-      }
+      requireDeclared(id);
       if (generation.syncProviders.has(id)) {
         throw new LunarPluginError('INVALID_ARGUMENT', `Sync provider "${id}" is already registered`);
       }
-      generation.syncProviders.set(id, driver as SyncStorageDriver);
+      if (typeof driver !== 'function') validateSyncStorageDriver(driver);
+      generation.syncProviders.set(
+        id,
+        typeof driver === 'function' ? () => validateSyncStorageDriver(driver()) : () => driver,
+      );
       host.notify();
       return track(() => {
         generation.syncProviders.delete(id);
       });
     },
   };
+}
+
+function validateSyncStorageDriver(driver: SyncStorageDriver): SyncStorageDriver {
+  if (typeof driver !== 'object' || driver === null) {
+    throw new LunarPluginError('INVALID_ARGUMENT', 'Sync driver must be an object');
+  }
+  for (const method of ['testConnection', 'stat', 'list', 'get', 'put', 'delete'] as const) {
+    if (typeof driver[method] !== 'function') {
+      throw new LunarPluginError('INVALID_ARGUMENT', `Sync driver is missing "${method}"`);
+    }
+  }
+  return driver;
 }
 
 function formatLog(message: string, details: readonly unknown[]): string {

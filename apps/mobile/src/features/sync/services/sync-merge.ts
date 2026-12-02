@@ -54,7 +54,8 @@ export function mergeCatalog(
     const remote = remoteById.get(bookId);
     const deletedAt = mergedTombstones[bookId] ?? 0;
 
-    const latestUpdatedAt = Math.max(local?.updatedAt ?? 0, local?.addedAt ?? 0, remote?.updatedAt ?? 0);
+    const localUpdatedAt = local?.localState === 'local' ? Math.max(local.updatedAt, local.addedAt) : 0;
+    const latestUpdatedAt = Math.max(localUpdatedAt, remote?.updatedAt ?? 0);
     if (deletedAt > 0 && deletedAt >= latestUpdatedAt) {
       if (local) {
         deleteLocalBookIds.push({ bookId, deletedAt });
@@ -68,11 +69,12 @@ export function mergeCatalog(
     }
 
     if (local && !remote) {
+      // A cloud-only row caches another catalog's metadata. Only a local EPUB
+      // can introduce a book to an active provider which does not list it.
+      if (local.localState !== 'local') continue;
       const entry = localBookToRemoteEntry(local);
       mergedBooks[bookId] = entry;
-      if (local.localState === 'local') {
-        booksNeedingArchiveUpload.push(local);
-      }
+      booksNeedingArchiveUpload.push(local);
       continue;
     }
 
@@ -83,7 +85,7 @@ export function mergeCatalog(
     }
 
     if (local && remote) {
-      const winner = mergeBookEntry(local, remote);
+      const winner = local.localState === 'cloud' ? remote : mergeBookEntry(local, remote);
       mergedBooks[bookId] = winner;
       if (
         winner.title !== local.title ||
@@ -366,9 +368,7 @@ function localBookToRemoteEntry(local: LocalBookSyncRow): RemoteBookEntry {
     addedAt: local.addedAt,
     lastOpenedAt: local.lastOpenedAt,
     updatedAt: local.updatedAt,
-    hasArchive: Boolean(local.remoteArchiveSha256),
-    storageFormat: local.remoteStorageFormat,
-    archiveSha256: local.remoteArchiveSha256,
+    hasArchive: false,
   };
 }
 
@@ -394,9 +394,9 @@ function mergeBookEntry(local: LocalBookSyncRow, remote: RemoteBookEntry): Remot
     coverPath: remote.coverPath,
     coverExtension: remote.coverExtension,
     hasArchive: remote.hasArchive,
-    storageFormat: remote.storageFormat ?? local.remoteStorageFormat,
+    storageFormat: remote.storageFormat,
     archivePath: remote.archivePath,
-    archiveSha256: remote.archiveSha256 ?? local.remoteArchiveSha256,
+    archiveSha256: remote.archiveSha256,
     archiveSize: remote.archiveSize,
     shardManifestPath: remote.shardManifestPath,
   };

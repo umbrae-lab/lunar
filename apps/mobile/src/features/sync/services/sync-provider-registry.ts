@@ -31,7 +31,9 @@ export class SyncProviderRegistry {
           current.id === provider.id &&
           current.title === provider.title &&
           current.description === provider.description &&
-          current.icon === provider.icon
+          current.icon === provider.icon &&
+          Boolean(current.account) === Boolean(provider.account) &&
+          current.account?.pageId === provider.account?.pageId
         );
       })
     ) {

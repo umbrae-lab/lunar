@@ -9,12 +9,14 @@ import {
   useSyncStore,
   type SyncRunSummary,
 } from '@/stores';
-import type {
-  LocalBookSyncRow,
-  SyncConnectionTestResult,
-  SyncProviderDescriptor,
-  SyncStorageDriver,
-  SyncableSettingsPayload,
+import {
+  SyncAccountRequiredError,
+  type LocalBookSyncRow,
+  type SyncConnectionTestResult,
+  type SyncProviderAccountStatus,
+  type SyncProviderDescriptor,
+  type SyncStorageDriver,
+  type SyncableSettingsPayload,
 } from '../domain/sync-types';
 import { ExpoSyncBookArchiveService } from '../infrastructure/expo-sync-book-archive';
 import { readS3Secrets, readWebDavPassword } from '../infrastructure/expo-sync-secrets';
@@ -216,8 +218,13 @@ function createSyncRuntime(): SyncRuntime {
       }
 
       const run = (async () => {
-        state.setSyncing(true, { phase: 'connecting' });
         try {
+          const account = await readAccountStatus(state.activeProviderId);
+          if (account && account.state !== 'connected') {
+            if (options?.silent) return undefined;
+            throw new SyncAccountRequiredError(account.state);
+          }
+          state.setSyncing(true, { phase: 'connecting' });
           const driver = await resolveDriver(state.activeProviderId);
           const engine = await createEngine();
           const summary = await engine.syncAll(driver, {
@@ -236,6 +243,7 @@ function createSyncRuntime(): SyncRuntime {
           }
           return summary;
         } catch (error) {
+          if (error instanceof SyncAccountRequiredError) throw error;
           const message = error instanceof Error ? error.message : String(error);
           useSyncStore.getState().recordSyncError(message);
           if (!options?.silent) {
@@ -293,7 +301,13 @@ function buildProvidersSnapshot(
       description: item.description,
       icon: item.icon ?? 'cloud',
       pluginId: item.pluginId,
+      account: item.account,
       available: true,
     })),
   ];
+}
+
+async function readAccountStatus(providerId: string): Promise<SyncProviderAccountStatus | undefined> {
+  const account = syncProviderRegistry.get(providerId)?.account;
+  return account?.read().catch(() => undefined);
 }

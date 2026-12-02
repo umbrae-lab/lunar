@@ -2,7 +2,7 @@
 // runtime relative imports: Node runs the CLI from TypeScript source directly.
 import { z } from 'zod';
 
-export const SDK_VERSION = '0.1.7';
+export const SDK_VERSION = '0.1.8';
 export const MANIFEST_FILE = 'manifest.json';
 export const MANIFEST_VERSION = 1;
 
@@ -27,6 +27,7 @@ export const PLUGIN_PERMISSIONS = [
   'reader.decorations',
   'library.import',
   'sync.provider',
+  'sync.googleDrive',
   /** HTTPS requests and images from any public host through `ctx.network` and `Image`. */
   'network',
 ] as const;
@@ -159,6 +160,7 @@ const syncProvider = z.strictObject({
   title: text,
   description: z.string().max(300).optional(),
   icon: iconSpec.optional(),
+  requiresCapability: z.string().regex(/^[a-zA-Z0-9]+(?:[.][a-zA-Z0-9]+)*$/).max(80).optional(),
 });
 /**
  * A service key the user enters in Lunar. Plugin code never reads the key: a request names the

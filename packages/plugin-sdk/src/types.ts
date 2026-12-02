@@ -627,11 +627,33 @@ export interface SyncStorageDriver {
 
 /** Registers custom cloud sync storage providers declared under `contributes.syncProviders`. */
 export interface SyncAPI {
-  registerProvider(id: string, driver: SyncStorageDriver): Disposable;
+  /** A factory is resolved once per sync run so its driver can be bound to a connection. */
+  registerProvider(id: string, driver: SyncStorageDriver | (() => SyncStorageDriver)): Disposable;
+  /** Selects a declared provider as the sync storage and opens Lunar's cloud sync settings. */
+  openSettings(id: string): void;
 }
 
 export interface HostServicesAPI {
   readonly clipboard: { setText(text: string): Promise<void> };
+  /** Available on supported Android devices to plugins with the `sync.googleDrive` permission. */
+  readonly googleDrive?: GoogleDriveAPI;
+}
+
+export interface GoogleDriveConnection {
+  readonly email: string;
+  /** True once Google stops authorizing the account silently; call `connect()` to restore syncing. */
+  readonly needsReconnect?: boolean;
+}
+
+export interface GoogleDriveAPI {
+  /** Returns the locally connected account without prompting for authorization. */
+  getConnection(): Promise<GoogleDriveConnection | undefined>;
+  /** Opens Google authorization when needed. Resolves to undefined when the user cancels. */
+  connect(): Promise<GoogleDriveConnection | undefined>;
+  /** Revokes Drive app data authorization and removes the local connection. */
+  disconnect(): Promise<void>;
+  /** Storage bound to the current connection. Read this property for each sync run. */
+  readonly storage: SyncStorageDriver;
 }
 
 export interface I18nAPI {

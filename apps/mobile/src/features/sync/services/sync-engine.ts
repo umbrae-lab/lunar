@@ -174,6 +174,7 @@ export class CloudSyncEngine {
     let catalogDirty = catalogMerge.remoteChanged;
 
     for (const localBook of localBooks) {
+      if (localBook.localState !== 'local') continue;
       const entry = mutableCatalogBooks[localBook.id];
       if (!entry || entry.coverPath || !localBook.coverUri) continue;
       const cover = await this.deps.archives.readCover(localBook).catch(() => undefined);
@@ -347,8 +348,11 @@ export class CloudSyncEngine {
     options?.onProgress?.(0.02);
     const remoteCatalog = await readJson<RemoteCatalog>(driver, SYNC_PATHS.catalog, options?.signal);
     const catalogEntry = remoteCatalog?.books[bookId];
-    const archivePath = catalogEntry?.archivePath ?? SYNC_PATHS.bookArchive(bookId);
-    const expectedArchiveSha = catalogEntry?.archiveSha256 ?? book.remoteArchiveSha256;
+    if (!catalogEntry?.hasArchive) {
+      throw new Error('This EPUB is not available from the current sync provider.');
+    }
+    const archivePath = catalogEntry.archivePath ?? SYNC_PATHS.bookArchive(bookId);
+    const expectedArchiveSha = catalogEntry.archiveSha256;
 
     const bytes = await driver.get(archivePath, {
       signal: options?.signal,

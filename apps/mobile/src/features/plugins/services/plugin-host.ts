@@ -3,6 +3,7 @@ import type {
   CommandSource,
   ConfirmOptions,
   EpubImport,
+  GoogleDriveAPI,
   HostInfo,
   ImportedLibraryBook,
   JsonValue,
@@ -25,7 +26,7 @@ import type {
 import { LunarPluginError, pluginErrorMessage } from '../domain/plugin-error';
 import type { PluginDownloadFiles, PluginDownloadRepository } from '../repositories/plugin-download-repository';
 import type { PluginStorageRepository } from '../repositories/plugin-repository';
-import { createMigrationContext, createPluginContext } from './plugin-context';
+import { createMigrationContext, createPluginContext, pluginHostCapabilities } from './plugin-context';
 import { credentialHeaders, type PluginCredentialAccess } from './plugin-credentials';
 import { PluginDownloadQueue, type HostDownload } from './plugin-download-queue';
 import { PluginGeneration } from './plugin-generation';
@@ -49,6 +50,19 @@ export interface PluginSettingsAccess {
   subscribe(listener: () => void): () => void;
 }
 
+/** A plugin sync provider the host can list before its plugin starts. */
+export interface PluginSyncProviderEntry {
+  readonly id: string;
+  readonly pluginId: string;
+  readonly localProviderId: string;
+  readonly title: string;
+  readonly description?: string;
+  readonly icon?: PluginSyncProviderContribution['icon'];
+  readonly requiresCapability?: PluginSyncProviderContribution['requiresCapability'];
+  /** The plugin's first entry page, where an account-based provider is connected. */
+  readonly pageId?: string;
+}
+
 export interface PluginUiBridge {
   toast(message: string, tone: ToastTone): void;
   confirm(options: ConfirmOptions): Promise<boolean>;
@@ -57,6 +71,8 @@ export interface PluginUiBridge {
   configureCredential(pluginId: string, credentialId: string): Promise<void>;
   /** Opens Lunar's downloads page. */
   openDownloads(): void;
+  /** Selects the sync provider and opens Lunar's cloud sync settings. */
+  openSyncSettings(providerId: string): void;
 }
 
 /** Finishes or undoes an update once its first activation has succeeded or failed. */
@@ -91,6 +107,7 @@ export interface PluginHostDependencies {
   readonly storage: PluginStorageRepository;
   readonly network: PluginNetwork;
   readonly credentials: PluginCredentialAccess;
+  readonly googleDrive?: (pluginId: string, lifetime: AbortSignal) => GoogleDriveAPI;
   readonly library: PluginLibrary;
   readonly downloads: PluginDownloadAccess;
   readonly clipboard: (text: string) => Promise<void>;
@@ -640,26 +657,16 @@ export class PluginHost {
   }
 
   /** Returns all sync providers declared by currently enabled plugins. */
-  listSyncProviders(): readonly {
-    readonly id: string;
-    readonly pluginId: string;
-    readonly localProviderId: string;
-    readonly title: string;
-    readonly description?: string;
-    readonly icon?: PluginSyncProviderContribution['icon'];
-  }[] {
-    const result: {
-      readonly id: string;
-      readonly pluginId: string;
-      readonly localProviderId: string;
-      readonly title: string;
-      readonly description?: string;
-      readonly icon?: PluginSyncProviderContribution['icon'];
-    }[] = [];
+  listSyncProviders(): readonly PluginSyncProviderEntry[] {
+    const result: PluginSyncProviderEntry[] = [];
+    const capabilities = pluginHostCapabilities(this);
     for (const entry of this.orderedEntries()) {
       if (!entry.enabled) continue;
       const pluginId = entry.plugin.id;
-      for (const item of entry.plugin.manifest.contributes.syncProviders) {
+      const { slots, syncProviders } = entry.plugin.manifest.contributes;
+      const pageId = slots['app.route'].find((route) => !route.hidden)?.id;
+      for (const item of syncProviders) {
+        if (item.requiresCapability && !Object.hasOwn(capabilities, item.requiresCapability)) continue;
         result.push({
           id: `plugin:${pluginId}:${item.id}`,
           pluginId,
@@ -667,6 +674,8 @@ export class PluginHost {
           title: this.localize(pluginId, item.title),
           description: item.description ? this.localize(pluginId, item.description) : undefined,
           icon: item.icon,
+          requiresCapability: item.requiresCapability,
+          pageId,
         });
       }
     }
@@ -679,10 +688,12 @@ export class PluginHost {
       throw new LunarPluginError('CAPABILITY_UNAVAILABLE', 'The sync provider plugin could not start');
     }
     const generation = this.entries.get(pluginId)?.generation;
-    const driver = generation?.syncProviders.get(providerId);
-    if (!generation || !driver) {
+    const resolve = generation?.syncProviders.get(providerId);
+    if (!generation || !resolve) {
       throw new LunarPluginError('CAPABILITY_UNAVAILABLE', `No sync storage driver is registered for "${providerId}"`);
     }
+    const driver = resolve();
+    generation.assertLive();
     return {
       testConnection(signal) {
         generation.assertLive();

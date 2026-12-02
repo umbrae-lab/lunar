@@ -13,6 +13,8 @@ export type {
   SyncHighlightNoteRecord,
   SyncHighlightRecord,
   SyncProgressListener,
+  SyncProviderAccount,
+  SyncProviderAccountStatus,
   SyncProviderDescriptor,
   SyncProviderKind,
   SyncPutOptions,
@@ -24,7 +26,7 @@ export type {
   SyncTransferOptions,
   SyncableSettingsPayload,
 } from './domain/sync-types';
-export { SYNC_PROTOCOL_VERSION } from './domain/sync-types';
+export { SYNC_PROTOCOL_VERSION, SyncAccountRequiredError } from './domain/sync-types';
 export { SyncProviderRegistry, syncProviderRegistry } from './services/sync-provider-registry';
 export { CloudSyncEngine, SYNC_PATHS } from './services/sync-engine';
 export type {
@@ -39,3 +41,8 @@ export { S3SyncDriver, parseS3ListObjectsV2, signAwsV4Headers } from './provider
 export { getSyncRuntime, type SyncRuntime } from './runtime/sync-runtime';
 export { SyncRuntimeProvider } from './components/sync-runtime-provider';
 export { CloudSyncScreen } from './screens/cloud-sync-screen';
+export {
+  clearGoogleDriveAccount,
+  googleDriveSessionFactory,
+  readGoogleDriveAccountStatus,
+} from './infrastructure/expo-google-drive';
