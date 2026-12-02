@@ -8,7 +8,6 @@ const KEYS = {
   webdavPassword: 'lunar_sync_webdav_password',
   s3AccessKeyId: 'lunar_sync_s3_access_key_id',
   s3SecretAccessKey: 'lunar_sync_s3_secret_access_key',
-  googleDriveRefreshToken: 'lunar_sync_gdrive_refresh_token',
 } as const;
 
 export interface S3Secrets {
@@ -48,16 +47,4 @@ export async function writeS3Secrets(secrets: S3Secrets): Promise<void> {
       ? SecureStore.setItemAsync(KEYS.s3SecretAccessKey, secrets.secretAccessKey, OPTIONS)
       : SecureStore.deleteItemAsync(KEYS.s3SecretAccessKey, OPTIONS),
   ]);
-}
-
-export async function readGoogleDriveRefreshToken(): Promise<string> {
-  return (await SecureStore.getItemAsync(KEYS.googleDriveRefreshToken, OPTIONS)) ?? '';
-}
-
-export async function writeGoogleDriveRefreshToken(token: string): Promise<void> {
-  if (!token) {
-    await SecureStore.deleteItemAsync(KEYS.googleDriveRefreshToken, OPTIONS);
-    return;
-  }
-  await SecureStore.setItemAsync(KEYS.googleDriveRefreshToken, token, OPTIONS);
 }

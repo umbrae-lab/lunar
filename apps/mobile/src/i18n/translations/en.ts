@@ -646,7 +646,6 @@ export const en: TranslationSchema<typeof zhCN> = {
     credentialsSaved: 'Configuration saved',
     credentialsSaveFailed: 'Could not save configuration',
     providerSection: 'Sync provider',
-    comingSoon: 'Coming soon',
     pluginProviderHint: 'Install sync plugins to add custom cloud drives or self-hosted backends.',
     webdavConfig: 'WebDAV configuration',
     webdavUrl: 'Server URL',
@@ -665,11 +664,6 @@ export const en: TranslationSchema<typeof zhCN> = {
     secretKeyPlaceholder: 'Enter Secret Access Key',
     s3ForcePathStyle: 'Use path-style URLs',
     s3ForcePathStyleDescription: 'Recommended for MinIO, Cloudflare R2, and self-hosted S3 services',
-    googleDriveConfig: 'Google Drive configuration',
-    googleDrivePhase2Hint:
-      'Google Drive OAuth 2.0 sign-in arrives in Phase 2. You can pre-configure a custom OAuth Client ID and folder name here.',
-    googleDriveClientId: 'OAuth Client ID (optional)',
-    googleDriveRootFolder: 'Sync folder name',
     pluginConfigTitle: 'Plugin sync provider',
     pluginConfigDescription:
       'This provider is supplied by an installed plugin. Configure its settings or credentials in the plugin screen.',
@@ -683,6 +677,7 @@ export const en: TranslationSchema<typeof zhCN> = {
     syncSettingsDescription: 'Sync theme, typography and reading mode (excludes device-specific brightness)',
     deviceSection: 'This device',
     deviceName: 'Device name',
+    deviceNameLabel: 'Identifies this device across synced sessions',
     phaseConnecting: 'Connecting to sync provider…',
     phaseCatalog: 'Syncing library catalog…',
     phaseUploading: 'Uploading “{{title}}” ({{completed}}/{{total}})…',

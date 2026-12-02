@@ -1,4 +1,4 @@
-import { type Href, useRouter } from 'expo-router';
+import { type Href, useFocusEffect, useRouter } from 'expo-router';
 import { Button } from 'heroui-native/button';
 import { ControlField } from 'heroui-native/control-field';
 import { Description } from 'heroui-native/description';
@@ -11,20 +11,16 @@ import { Spinner } from 'heroui-native/spinner';
 import { TextField } from 'heroui-native/text-field';
 import { useToast } from 'heroui-native/toast';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Keyboard, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useCSSVariable } from 'uniwind';
 
 import { Icon } from '@/components/ui/icon';
 import { ToggleSwitch } from '@/components/ui/toggle-switch';
 import { useMarkInitialContentReady } from '@/hooks/use-mark-initial-content-ready';
 import { useTranslation } from '@/i18n';
-import {
-  BUILTIN_GOOGLE_DRIVE_PROVIDER_ID,
-  BUILTIN_S3_PROVIDER_ID,
-  BUILTIN_WEBDAV_PROVIDER_ID,
-  useSyncStore,
-} from '@/stores';
+import { BUILTIN_S3_PROVIDER_ID, BUILTIN_WEBDAV_PROVIDER_ID, useSyncStore } from '@/stores';
+import { DeviceNameSheet } from '../components/device-name-sheet';
+import { SyncProviderSheet } from '../components/sync-provider-sheet';
 import {
   readS3Secrets,
   readWebDavPassword,
@@ -38,8 +34,7 @@ export function CloudSyncScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { toast } = useToast();
-  const [foreground, muted] = useThemeColor(['foreground', 'muted']);
-  const activeColor = useCSSVariable('--color-navigation-active') as string;
+  const foreground = useThemeColor('foreground');
   useMarkInitialContentReady(true);
 
   const runtime = getSyncRuntime();
@@ -61,12 +56,14 @@ export function CloudSyncScreen() {
   const updateWebDavConfig = useSyncStore((state) => state.updateWebDavConfig);
   const s3 = useSyncStore((state) => state.s3);
   const updateS3Config = useSyncStore((state) => state.updateS3Config);
-  const googleDrive = useSyncStore((state) => state.googleDrive);
-  const updateGoogleDriveConfig = useSyncStore((state) => state.updateGoogleDriveConfig);
   const isSyncing = useSyncStore((state) => state.isSyncing);
   const progress = useSyncStore((state) => state.progress);
   const lastSyncedAt = useSyncStore((state) => state.lastSyncedAt);
   const lastSyncError = useSyncStore((state) => state.lastSyncError);
+  const clearSyncError = useSyncStore((state) => state.clearSyncError);
+
+  const [isProviderSheetOpen, setIsProviderSheetOpen] = useState(false);
+  const [isDeviceNameSheetOpen, setIsDeviceNameSheetOpen] = useState(false);
 
   // Local editable fields for secrets (kept out of MMKV).
   const [webdavPassword, setWebdavPassword] = useState('');
@@ -75,6 +72,17 @@ export function CloudSyncScreen() {
   const [s3SecretAccessKey, setS3SecretAccessKey] = useState('');
   const [hasStoredS3Secret, setHasStoredS3Secret] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
+
+  useFocusEffect(
+    useCallback(
+      () => () => {
+        Keyboard.dismiss();
+        setIsProviderSheetOpen(false);
+        setIsDeviceNameSheetOpen(false);
+      },
+      [],
+    ),
+  );
 
   useEffect(() => {
     let active = true;
@@ -93,6 +101,16 @@ export function CloudSyncScreen() {
   }, []);
 
   const activeProvider = providers.find((item) => item.id === activeProviderId) ?? providers[0];
+
+  const handleSelectProvider = useCallback(
+    (providerId: string) => {
+      if (providerId !== activeProviderId) {
+        setActiveProviderId(providerId);
+        clearSyncError();
+      }
+    },
+    [activeProviderId, clearSyncError, setActiveProviderId],
+  );
 
   const persistSecretsIfEdited = useCallback(async () => {
     if (activeProviderId === BUILTIN_WEBDAV_PROVIDER_ID && webdavPassword.length > 0) {
@@ -113,6 +131,7 @@ export function CloudSyncScreen() {
   const handleSaveCredentials = useCallback(async () => {
     try {
       await persistSecretsIfEdited();
+      clearSyncError();
       toast.show({ variant: 'success', label: t('sync.credentialsSaved') });
     } catch (error) {
       toast.show({
@@ -121,7 +140,7 @@ export function CloudSyncScreen() {
         description: error instanceof Error ? error.message : undefined,
       });
     }
-  }, [persistSecretsIfEdited, t, toast]);
+  }, [clearSyncError, persistSecretsIfEdited, t, toast]);
 
   const handleTestConnection = useCallback(async () => {
     if (isTesting || isSyncing) return;
@@ -130,6 +149,7 @@ export function CloudSyncScreen() {
       await persistSecretsIfEdited();
       const result = await runtime.testConnection(activeProviderId);
       if (result.ok) {
+        clearSyncError();
         toast.show({ variant: 'success', label: t('sync.connectionSuccess') });
       } else {
         toast.show({
@@ -147,7 +167,7 @@ export function CloudSyncScreen() {
     } finally {
       setIsTesting(false);
     }
-  }, [activeProviderId, isSyncing, isTesting, persistSecretsIfEdited, runtime, t, toast]);
+  }, [activeProviderId, clearSyncError, isSyncing, isTesting, persistSecretsIfEdited, runtime, t, toast]);
 
   const handleSyncNow = useCallback(async () => {
     if (isSyncing || isTesting) return;
@@ -207,19 +227,22 @@ export function CloudSyncScreen() {
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerClassName="grow px-4 pt-4 pb-12">
         <View className="w-full max-w-[800px] gap-6 self-center">
-          {/* Status & main toggle */}
+          {/* Group 1: Enable sync, Auto sync, Provider picker, Device name */}
           <ListGroup className="overflow-hidden rounded-3xl bg-surface">
             <ControlField
               accessibilityRole="switch"
               accessibilityState={{ checked: enabled }}
               className="min-h-[72px] px-5 py-4 active:bg-surface-secondary"
               isSelected={enabled}
-              onSelectedChange={setEnabled}>
+              onSelectedChange={(next) => {
+                setEnabled(next);
+                if (!next) clearSyncError();
+              }}>
               <View className="flex-1 pr-4">
                 <Label className="text-base font-medium text-foreground">{t('sync.enableSync')}</Label>
                 <Description className="mt-0.5 text-sm leading-5 text-muted">{statusText}</Description>
                 {lastSyncError ? (
-                  <Text className="mt-1 text-xs leading-4 text-danger" numberOfLines={3}>
+                  <Text className="mt-1 text-xs leading-4 text-danger" numberOfLines={2}>
                     {lastSyncError}
                   </Text>
                 ) : null}
@@ -228,278 +251,75 @@ export function CloudSyncScreen() {
                 <ToggleSwitch accessibilityElementsHidden />
               </ControlField.Indicator>
             </ControlField>
+
             <Separator className="mx-5" />
-            <View className="flex-row gap-3 px-5 py-4">
-              <Button
-                className="flex-1"
-                isDisabled={isTesting || isSyncing || !activeProvider?.available}
-                variant="secondary"
-                onPress={() => void handleTestConnection()}>
-                {isTesting ? <Spinner size="sm" /> : null}
-                <Button.Label>{t('sync.testConnection')}</Button.Label>
-              </Button>
-              <Button
-                className="flex-1"
-                isDisabled={isSyncing || isTesting || !activeProvider?.available}
-                variant="primary"
-                onPress={() => void handleSyncNow()}>
-                {isSyncing ? <Spinner size="sm" /> : null}
-                <Button.Label>{isSyncing ? t('sync.syncing') : t('sync.syncNow')}</Button.Label>
-              </Button>
-            </View>
+
+            <ControlField
+              accessibilityRole="switch"
+              accessibilityState={{ checked: autoSync }}
+              className="min-h-[72px] px-5 py-4 active:bg-surface-secondary"
+              isSelected={autoSync}
+              onSelectedChange={setAutoSync}>
+              <View className="flex-1 pr-4">
+                <Label className="text-base font-medium text-foreground">{t('sync.autoSync')}</Label>
+                <Description className="mt-0.5 text-sm leading-5 text-muted">
+                  {t('sync.autoSyncDescription')}
+                </Description>
+              </View>
+              <ControlField.Indicator>
+                <ToggleSwitch accessibilityElementsHidden />
+              </ControlField.Indicator>
+            </ControlField>
+
+            <Separator className="mx-5" />
+
+            <ListGroup.Item
+              accessibilityRole="button"
+              className="min-h-[72px] px-5 py-4 active:bg-surface-secondary"
+              onPress={() => setIsProviderSheetOpen(true)}>
+              <ListGroup.ItemContent>
+                <ListGroup.ItemTitle className="text-base font-medium text-foreground">
+                  {t('sync.providerSection')}
+                </ListGroup.ItemTitle>
+              </ListGroup.ItemContent>
+              <Text className="ml-4 text-sm text-muted" numberOfLines={1}>
+                {activeProvider?.title ?? ''}
+              </Text>
+              <ListGroup.ItemSuffix className="ml-2" iconProps={{ size: 18 }} />
+            </ListGroup.Item>
+
+            <Separator className="mx-5" />
+
+            <ListGroup.Item
+              accessibilityRole="button"
+              className="min-h-[72px] px-5 py-4 active:bg-surface-secondary"
+              onPress={() => setIsDeviceNameSheetOpen(true)}>
+              <ListGroup.ItemContent>
+                <ListGroup.ItemTitle className="text-base font-medium text-foreground">
+                  {t('sync.deviceName')}
+                </ListGroup.ItemTitle>
+              </ListGroup.ItemContent>
+              <Text className="ml-4 text-sm text-muted" numberOfLines={1}>
+                {deviceName}
+              </Text>
+              <ListGroup.ItemSuffix className="ml-2" iconProps={{ size: 18 }} />
+            </ListGroup.Item>
           </ListGroup>
 
-          {/* Provider selector */}
-          <View>
-            <Text className="mb-2 ml-3 text-sm font-medium text-muted">{t('sync.providerSection')}</Text>
-            <ListGroup className="overflow-hidden rounded-3xl bg-surface">
-              {providers.map((provider, index) => {
-                const selected = provider.id === activeProviderId;
-                return (
-                  <View key={provider.id}>
-                    {index > 0 ? <Separator className="mx-5" /> : null}
-                    <ListGroup.Item
-                      accessibilityRole="radio"
-                      accessibilityState={{ selected }}
-                      className="min-h-[68px] px-5 py-3.5 active:bg-surface-secondary"
-                      onPress={() => setActiveProviderId(provider.id)}>
-                      <View className="mr-3.5">
-                        <Icon name={provider.icon} size={20} color={selected ? activeColor : muted} />
-                      </View>
-                      <ListGroup.ItemContent>
-                        <ListGroup.ItemTitle
-                          className="text-base font-medium"
-                          style={{ color: selected ? activeColor : foreground }}>
-                          {provider.title}
-                        </ListGroup.ItemTitle>
-                        {provider.description ? (
-                          <ListGroup.ItemDescription className="mt-0.5 text-sm leading-5 text-muted">
-                            {provider.description}
-                          </ListGroup.ItemDescription>
-                        ) : null}
-                      </ListGroup.ItemContent>
-                      {provider.comingSoon ? (
-                        <Text className="ml-2 text-xs text-muted">{t('sync.comingSoon')}</Text>
-                      ) : selected ? (
-                        <Icon name="check" size={18} color={activeColor} />
-                      ) : null}
-                    </ListGroup.Item>
-                  </View>
-                );
-              })}
-            </ListGroup>
-            <Text className="mt-2 ml-3 text-xs leading-4 text-muted">{t('sync.pluginProviderHint')}</Text>
-          </View>
+          {/* Standalone Sync Now action */}
+          <Button
+            className="h-13 rounded-3xl"
+            isDisabled={isSyncing || isTesting || !activeProvider?.available}
+            variant="primary"
+            onPress={() => void handleSyncNow()}>
+            {isSyncing ? <Spinner size="sm" /> : null}
+            <Button.Label>{isSyncing ? formatProgressLabel(progress, t) : t('sync.syncNow')}</Button.Label>
+          </Button>
 
-          {/* Provider Configuration */}
-          {activeProviderId === BUILTIN_WEBDAV_PROVIDER_ID ? (
-            <View>
-              <Text className="mb-2 ml-3 text-sm font-medium text-muted">{t('sync.webdavConfig')}</Text>
-              <View className="gap-4 rounded-3xl bg-surface p-5">
-                <TextField>
-                  <Label>{t('sync.webdavUrl')}</Label>
-                  <Input
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    keyboardType="url"
-                    placeholder="https://dav.example.com/dav/"
-                    value={webdav.url}
-                    onChangeText={(url) => updateWebDavConfig({ url })}
-                  />
-                </TextField>
-                <TextField>
-                  <Label>{t('sync.webdavUsername')}</Label>
-                  <Input
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    placeholder="user@example.com"
-                    value={webdav.username}
-                    onChangeText={(username) => updateWebDavConfig({ username })}
-                  />
-                </TextField>
-                <TextField>
-                  <Label>{t('sync.webdavPassword')}</Label>
-                  <Input
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    placeholder={
-                      hasStoredWebdavPassword ? t('sync.secretSavedPlaceholder') : t('sync.passwordPlaceholder')
-                    }
-                    secureTextEntry
-                    value={webdavPassword}
-                    onChangeText={setWebdavPassword}
-                  />
-                </TextField>
-                <TextField>
-                  <Label>{t('sync.remoteRootPath')}</Label>
-                  <Input
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    placeholder="/lunar-sync"
-                    value={webdav.rootPath}
-                    onChangeText={(rootPath) => updateWebDavConfig({ rootPath })}
-                  />
-                </TextField>
-                <Button variant="secondary" onPress={() => void handleSaveCredentials()}>
-                  <Button.Label>{t('sync.saveConfig')}</Button.Label>
-                </Button>
-              </View>
-            </View>
-          ) : null}
-
-          {activeProviderId === BUILTIN_S3_PROVIDER_ID ? (
-            <View>
-              <Text className="mb-2 ml-3 text-sm font-medium text-muted">{t('sync.s3Config')}</Text>
-              <View className="gap-4 rounded-3xl bg-surface p-5">
-                <TextField>
-                  <Label>{t('sync.s3Endpoint')}</Label>
-                  <Input
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    keyboardType="url"
-                    placeholder="https://s3.amazonaws.com"
-                    value={s3.endpoint}
-                    onChangeText={(endpoint) => updateS3Config({ endpoint })}
-                  />
-                </TextField>
-                <TextField>
-                  <Label>{t('sync.s3Region')}</Label>
-                  <Input
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    placeholder="auto"
-                    value={s3.region}
-                    onChangeText={(region) => updateS3Config({ region })}
-                  />
-                </TextField>
-                <TextField>
-                  <Label>{t('sync.s3Bucket')}</Label>
-                  <Input
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    placeholder="my-lunar-sync"
-                    value={s3.bucket}
-                    onChangeText={(bucket) => updateS3Config({ bucket })}
-                  />
-                </TextField>
-                <TextField>
-                  <Label>{t('sync.s3Prefix')}</Label>
-                  <Input
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    placeholder="lunar-sync"
-                    value={s3.prefix}
-                    onChangeText={(prefix) => updateS3Config({ prefix })}
-                  />
-                </TextField>
-                <TextField>
-                  <Label>{t('sync.s3AccessKeyId')}</Label>
-                  <Input
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    placeholder="AKIA..."
-                    value={s3AccessKeyId}
-                    onChangeText={setS3AccessKeyId}
-                  />
-                </TextField>
-                <TextField>
-                  <Label>{t('sync.s3SecretAccessKey')}</Label>
-                  <Input
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    placeholder={hasStoredS3Secret ? t('sync.secretSavedPlaceholder') : t('sync.secretKeyPlaceholder')}
-                    secureTextEntry
-                    value={s3SecretAccessKey}
-                    onChangeText={setS3SecretAccessKey}
-                  />
-                </TextField>
-                <ControlField
-                  accessibilityRole="switch"
-                  accessibilityState={{ checked: s3.forcePathStyle }}
-                  className="py-1"
-                  isSelected={s3.forcePathStyle}
-                  onSelectedChange={(forcePathStyle) => updateS3Config({ forcePathStyle })}>
-                  <View className="flex-1 pr-4">
-                    <Label className="text-base font-medium text-foreground">{t('sync.s3ForcePathStyle')}</Label>
-                    <Description className="mt-0.5 text-sm leading-5 text-muted">
-                      {t('sync.s3ForcePathStyleDescription')}
-                    </Description>
-                  </View>
-                  <ControlField.Indicator>
-                    <ToggleSwitch accessibilityElementsHidden />
-                  </ControlField.Indicator>
-                </ControlField>
-                <Button variant="secondary" onPress={() => void handleSaveCredentials()}>
-                  <Button.Label>{t('sync.saveConfig')}</Button.Label>
-                </Button>
-              </View>
-            </View>
-          ) : null}
-
-          {activeProviderId === BUILTIN_GOOGLE_DRIVE_PROVIDER_ID ? (
-            <View>
-              <Text className="mb-2 ml-3 text-sm font-medium text-muted">{t('sync.googleDriveConfig')}</Text>
-              <View className="gap-4 rounded-3xl bg-surface p-5">
-                <Text className="text-sm leading-5 text-muted">{t('sync.googleDrivePhase2Hint')}</Text>
-                <TextField>
-                  <Label>{t('sync.googleDriveClientId')}</Label>
-                  <Input
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    placeholder="xxxxxxxx.apps.googleusercontent.com"
-                    value={googleDrive.clientId}
-                    onChangeText={(clientId) => updateGoogleDriveConfig({ clientId })}
-                  />
-                </TextField>
-                <TextField>
-                  <Label>{t('sync.googleDriveRootFolder')}</Label>
-                  <Input
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    placeholder="LunarSync"
-                    value={googleDrive.rootFolder}
-                    onChangeText={(rootFolder) => updateGoogleDriveConfig({ rootFolder })}
-                  />
-                </TextField>
-              </View>
-            </View>
-          ) : null}
-
-          {activeProvider?.kind === 'plugin' && activeProvider.pluginId ? (
-            <View>
-              <Text className="mb-2 ml-3 text-sm font-medium text-muted">{t('sync.pluginConfigTitle')}</Text>
-              <View className="gap-3 rounded-3xl bg-surface p-5">
-                <Text className="text-sm leading-5 text-muted">{t('sync.pluginConfigDescription')}</Text>
-                <Button
-                  variant="secondary"
-                  onPress={() => router.push(`/plugins/${encodeURIComponent(activeProvider.pluginId!)}` as Href)}>
-                  <Button.Label>{t('plugins.openSettings')}</Button.Label>
-                </Button>
-              </View>
-            </View>
-          ) : null}
-
-          {/* Sync Behavior Options */}
+          {/* Sync Policy Options */}
           <View>
             <Text className="mb-2 ml-3 text-sm font-medium text-muted">{t('sync.optionsSection')}</Text>
             <ListGroup className="overflow-hidden rounded-3xl bg-surface">
-              <ControlField
-                accessibilityRole="switch"
-                accessibilityState={{ checked: autoSync }}
-                className="min-h-[72px] px-5 py-4 active:bg-surface-secondary"
-                isSelected={autoSync}
-                onSelectedChange={setAutoSync}>
-                <View className="flex-1 pr-4">
-                  <Label className="text-base font-medium text-foreground">{t('sync.autoSync')}</Label>
-                  <Description className="mt-0.5 text-sm leading-5 text-muted">
-                    {t('sync.autoSyncDescription')}
-                  </Description>
-                </View>
-                <ControlField.Indicator>
-                  <ToggleSwitch accessibilityElementsHidden />
-                </ControlField.Indicator>
-              </ControlField>
-              <Separator className="mx-5" />
               <ControlField
                 accessibilityRole="switch"
                 accessibilityState={{ checked: syncBooks }}
@@ -536,18 +356,240 @@ export function CloudSyncScreen() {
             </ListGroup>
           </View>
 
-          {/* Device Name */}
-          <View>
-            <Text className="mb-2 ml-3 text-sm font-medium text-muted">{t('sync.deviceSection')}</Text>
-            <View className="rounded-3xl bg-surface p-5">
-              <TextField>
-                <Label>{t('sync.deviceName')}</Label>
-                <Input placeholder="Lunar" value={deviceName} onChangeText={setDeviceName} />
-              </TextField>
+          {/* Provider Configuration */}
+          {activeProviderId === BUILTIN_WEBDAV_PROVIDER_ID ? (
+            <View>
+              <Text className="mb-2 ml-3 text-sm font-medium text-muted">{t('sync.webdavConfig')}</Text>
+              <View className="gap-4 rounded-3xl bg-surface p-5">
+                <TextField>
+                  <Label>{t('sync.webdavUrl')}</Label>
+                  <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    keyboardType="url"
+                    placeholder="https://dav.example.com/dav/"
+                    value={webdav.url}
+                    onChangeText={(url) => {
+                      updateWebDavConfig({ url });
+                      if (lastSyncError) clearSyncError();
+                    }}
+                  />
+                </TextField>
+                <TextField>
+                  <Label>{t('sync.webdavUsername')}</Label>
+                  <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    placeholder="user@example.com"
+                    value={webdav.username}
+                    onChangeText={(username) => {
+                      updateWebDavConfig({ username });
+                      if (lastSyncError) clearSyncError();
+                    }}
+                  />
+                </TextField>
+                <TextField>
+                  <Label>{t('sync.webdavPassword')}</Label>
+                  <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    placeholder={
+                      hasStoredWebdavPassword ? t('sync.secretSavedPlaceholder') : t('sync.passwordPlaceholder')
+                    }
+                    secureTextEntry
+                    value={webdavPassword}
+                    onChangeText={(value) => {
+                      setWebdavPassword(value);
+                      if (lastSyncError) clearSyncError();
+                    }}
+                  />
+                </TextField>
+                <TextField>
+                  <Label>{t('sync.remoteRootPath')}</Label>
+                  <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    placeholder="/lunar-sync"
+                    value={webdav.rootPath}
+                    onChangeText={(rootPath) => updateWebDavConfig({ rootPath })}
+                  />
+                </TextField>
+                <View className="flex-row gap-3 pt-1">
+                  <Button
+                    className="flex-1"
+                    isDisabled={isTesting || isSyncing}
+                    variant="secondary"
+                    onPress={() => void handleTestConnection()}>
+                    {isTesting ? <Spinner size="sm" /> : null}
+                    <Button.Label>{t('sync.testConnection')}</Button.Label>
+                  </Button>
+                  <Button
+                    className="flex-1"
+                    isDisabled={isTesting || isSyncing}
+                    variant="secondary"
+                    onPress={() => void handleSaveCredentials()}>
+                    <Button.Label>{t('sync.saveConfig')}</Button.Label>
+                  </Button>
+                </View>
+              </View>
             </View>
-          </View>
+          ) : null}
+
+          {activeProviderId === BUILTIN_S3_PROVIDER_ID ? (
+            <View>
+              <Text className="mb-2 ml-3 text-sm font-medium text-muted">{t('sync.s3Config')}</Text>
+              <View className="gap-4 rounded-3xl bg-surface p-5">
+                <TextField>
+                  <Label>{t('sync.s3Endpoint')}</Label>
+                  <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    keyboardType="url"
+                    placeholder="https://s3.amazonaws.com"
+                    value={s3.endpoint}
+                    onChangeText={(endpoint) => {
+                      updateS3Config({ endpoint });
+                      if (lastSyncError) clearSyncError();
+                    }}
+                  />
+                </TextField>
+                <TextField>
+                  <Label>{t('sync.s3Region')}</Label>
+                  <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    placeholder="auto"
+                    value={s3.region}
+                    onChangeText={(region) => updateS3Config({ region })}
+                  />
+                </TextField>
+                <TextField>
+                  <Label>{t('sync.s3Bucket')}</Label>
+                  <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    placeholder="my-lunar-sync"
+                    value={s3.bucket}
+                    onChangeText={(bucket) => {
+                      updateS3Config({ bucket });
+                      if (lastSyncError) clearSyncError();
+                    }}
+                  />
+                </TextField>
+                <TextField>
+                  <Label>{t('sync.s3Prefix')}</Label>
+                  <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    placeholder="lunar-sync"
+                    value={s3.prefix}
+                    onChangeText={(prefix) => updateS3Config({ prefix })}
+                  />
+                </TextField>
+                <TextField>
+                  <Label>{t('sync.s3AccessKeyId')}</Label>
+                  <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    placeholder="AKIA..."
+                    value={s3AccessKeyId}
+                    onChangeText={(value) => {
+                      setS3AccessKeyId(value);
+                      if (lastSyncError) clearSyncError();
+                    }}
+                  />
+                </TextField>
+                <TextField>
+                  <Label>{t('sync.s3SecretAccessKey')}</Label>
+                  <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    placeholder={hasStoredS3Secret ? t('sync.secretSavedPlaceholder') : t('sync.secretKeyPlaceholder')}
+                    secureTextEntry
+                    value={s3SecretAccessKey}
+                    onChangeText={(value) => {
+                      setS3SecretAccessKey(value);
+                      if (lastSyncError) clearSyncError();
+                    }}
+                  />
+                </TextField>
+                <ControlField
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: s3.forcePathStyle }}
+                  className="py-1"
+                  isSelected={s3.forcePathStyle}
+                  onSelectedChange={(forcePathStyle) => updateS3Config({ forcePathStyle })}>
+                  <View className="flex-1 pr-4">
+                    <Label className="text-base font-medium text-foreground">{t('sync.s3ForcePathStyle')}</Label>
+                    <Description className="mt-0.5 text-sm leading-5 text-muted">
+                      {t('sync.s3ForcePathStyleDescription')}
+                    </Description>
+                  </View>
+                  <ControlField.Indicator>
+                    <ToggleSwitch accessibilityElementsHidden />
+                  </ControlField.Indicator>
+                </ControlField>
+                <View className="flex-row gap-3 pt-1">
+                  <Button
+                    className="flex-1"
+                    isDisabled={isTesting || isSyncing}
+                    variant="secondary"
+                    onPress={() => void handleTestConnection()}>
+                    {isTesting ? <Spinner size="sm" /> : null}
+                    <Button.Label>{t('sync.testConnection')}</Button.Label>
+                  </Button>
+                  <Button
+                    className="flex-1"
+                    isDisabled={isTesting || isSyncing}
+                    variant="secondary"
+                    onPress={() => void handleSaveCredentials()}>
+                    <Button.Label>{t('sync.saveConfig')}</Button.Label>
+                  </Button>
+                </View>
+              </View>
+            </View>
+          ) : null}
+
+          {activeProvider?.kind === 'plugin' && activeProvider.pluginId ? (
+            <View>
+              <Text className="mb-2 ml-3 text-sm font-medium text-muted">{t('sync.pluginConfigTitle')}</Text>
+              <View className="gap-3 rounded-3xl bg-surface p-5">
+                <Text className="text-sm leading-5 text-muted">{t('sync.pluginConfigDescription')}</Text>
+                <View className="flex-row gap-3 pt-1">
+                  <Button
+                    className="flex-1"
+                    isDisabled={isTesting || isSyncing}
+                    variant="secondary"
+                    onPress={() => void handleTestConnection()}>
+                    {isTesting ? <Spinner size="sm" /> : null}
+                    <Button.Label>{t('sync.testConnection')}</Button.Label>
+                  </Button>
+                  <Button
+                    className="flex-1"
+                    variant="secondary"
+                    onPress={() => router.push(`/plugins/${encodeURIComponent(activeProvider.pluginId!)}` as Href)}>
+                    <Button.Label>{t('plugins.openSettings')}</Button.Label>
+                  </Button>
+                </View>
+              </View>
+            </View>
+          ) : null}
         </View>
       </ScrollView>
+
+      <SyncProviderSheet
+        activeProviderId={activeProviderId}
+        isOpen={isProviderSheetOpen}
+        providers={providers}
+        onOpenChange={setIsProviderSheetOpen}
+        onSelect={handleSelectProvider}
+      />
+      <DeviceNameSheet
+        deviceName={deviceName}
+        isOpen={isDeviceNameSheetOpen}
+        onOpenChange={setIsDeviceNameSheetOpen}
+        onSave={setDeviceName}
+      />
     </View>
   );
 }

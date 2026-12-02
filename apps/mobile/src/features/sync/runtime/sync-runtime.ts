@@ -2,7 +2,6 @@ import { Platform } from 'react-native';
 
 import { getLunarDatabase } from '@/db';
 import {
-  BUILTIN_GOOGLE_DRIVE_PROVIDER_ID,
   BUILTIN_S3_PROVIDER_ID,
   BUILTIN_WEBDAV_PROVIDER_ID,
   useApplicationSettingsStore,
@@ -128,9 +127,6 @@ function createSyncRuntime(): SyncRuntime {
         secretAccessKey: secrets.secretAccessKey,
       });
     }
-    if (providerId === BUILTIN_GOOGLE_DRIVE_PROVIDER_ID) {
-      throw new Error('Google Drive OAuth sync will be available in the next release.');
-    }
 
     const external = syncProviderRegistry.get(providerId);
     if (!external) {
@@ -171,15 +167,6 @@ function createSyncRuntime(): SyncRuntime {
       icon: 'database',
       available: true,
     },
-    {
-      id: BUILTIN_GOOGLE_DRIVE_PROVIDER_ID,
-      kind: 'builtin',
-      title: 'Google Drive',
-      description: 'OAuth 2.0 (Phase 2)',
-      icon: 'cloud',
-      available: false,
-      comingSoon: true,
-    },
   ];
 
   let cachedExternalSnapshot = syncProviderRegistry.list();
@@ -215,8 +202,17 @@ function createSyncRuntime(): SyncRuntime {
     async syncNow(options?: { readonly silent?: boolean }): Promise<SyncRunSummary | undefined> {
       if (inFlightSync) return inFlightSync;
       const state = useSyncStore.getState();
-      if (options?.silent && !state.enabled) {
-        return undefined;
+      if (options?.silent) {
+        if (!state.enabled) return undefined;
+        if (state.activeProviderId === BUILTIN_WEBDAV_PROVIDER_ID && !state.webdav.url.trim()) {
+          return undefined;
+        }
+        if (
+          state.activeProviderId === BUILTIN_S3_PROVIDER_ID &&
+          (!state.s3.endpoint.trim() || !state.s3.bucket.trim())
+        ) {
+          return undefined;
+        }
       }
 
       const run = (async () => {

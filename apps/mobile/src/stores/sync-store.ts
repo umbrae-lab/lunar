@@ -5,7 +5,6 @@ import { mmkvStateStorage } from './mmkv-state-storage';
 
 export const BUILTIN_WEBDAV_PROVIDER_ID = 'builtin:webdav';
 export const BUILTIN_S3_PROVIDER_ID = 'builtin:s3';
-export const BUILTIN_GOOGLE_DRIVE_PROVIDER_ID = 'builtin:gdrive';
 
 export interface WebDavSyncConfig {
   readonly url: string;
@@ -19,11 +18,6 @@ export interface S3SyncConfig {
   readonly bucket: string;
   readonly prefix: string;
   readonly forcePathStyle: boolean;
-}
-
-export interface GoogleDriveSyncConfig {
-  readonly clientId: string;
-  readonly rootFolder: string;
 }
 
 export interface SyncRunSummary {
@@ -52,7 +46,6 @@ interface SyncStoreState {
   readonly syncSettings: boolean;
   readonly webdav: WebDavSyncConfig;
   readonly s3: S3SyncConfig;
-  readonly googleDrive: GoogleDriveSyncConfig;
   readonly lastSyncedAt?: number;
   readonly lastSyncError?: string;
   readonly lastSyncSummary?: SyncRunSummary;
@@ -67,7 +60,6 @@ interface SyncStoreState {
   setSyncSettings(enabled: boolean): void;
   updateWebDavConfig(patch: Partial<WebDavSyncConfig>): void;
   updateS3Config(patch: Partial<S3SyncConfig>): void;
-  updateGoogleDriveConfig(patch: Partial<GoogleDriveSyncConfig>): void;
   setSyncing(isSyncing: boolean, progress?: SyncRuntimeProgress): void;
   recordSyncSuccess(summary: SyncRunSummary): void;
   recordSyncError(error: string): void;
@@ -85,7 +77,6 @@ type PersistedSyncState = Pick<
   | 'syncSettings'
   | 'webdav'
   | 's3'
-  | 'googleDrive'
   | 'lastSyncedAt'
   | 'lastSyncError'
   | 'lastSyncSummary'
@@ -103,11 +94,6 @@ const DEFAULT_S3_CONFIG: S3SyncConfig = {
   bucket: '',
   prefix: 'lunar-sync',
   forcePathStyle: true,
-};
-
-const DEFAULT_GOOGLE_DRIVE_CONFIG: GoogleDriveSyncConfig = {
-  clientId: '',
-  rootFolder: 'LunarSync',
 };
 
 function generateDeviceId(): string {
@@ -134,7 +120,6 @@ export const useSyncStore = create<SyncStoreState>()(
       syncSettings: true,
       webdav: DEFAULT_WEBDAV_CONFIG,
       s3: DEFAULT_S3_CONFIG,
-      googleDrive: DEFAULT_GOOGLE_DRIVE_CONFIG,
       isSyncing: false,
       setEnabled: (enabled) => set({ enabled }),
       setActiveProviderId: (activeProviderId) => set({ activeProviderId }),
@@ -149,10 +134,6 @@ export const useSyncStore = create<SyncStoreState>()(
       updateS3Config: (patch) =>
         set((state) => ({
           s3: { ...state.s3, ...patch },
-        })),
-      updateGoogleDriveConfig: (patch) =>
-        set((state) => ({
-          googleDrive: { ...state.googleDrive, ...patch },
         })),
       setSyncing: (isSyncing, progress) => set({ isSyncing, progress: isSyncing ? progress : undefined }),
       recordSyncSuccess: (summary) =>
@@ -185,7 +166,6 @@ export const useSyncStore = create<SyncStoreState>()(
         syncSettings,
         webdav,
         s3,
-        googleDrive,
         lastSyncedAt,
         lastSyncError,
         lastSyncSummary,
@@ -199,20 +179,23 @@ export const useSyncStore = create<SyncStoreState>()(
         syncSettings,
         webdav,
         s3,
-        googleDrive,
         lastSyncedAt,
         lastSyncError,
         lastSyncSummary,
       }),
       merge: (persisted, current) => {
         const stored = (persisted ?? {}) as Partial<PersistedSyncState>;
+        const activeProviderId =
+          typeof stored.activeProviderId === 'string' && stored.activeProviderId !== 'builtin:gdrive'
+            ? stored.activeProviderId
+            : current.activeProviderId;
         return {
           ...current,
           ...stored,
+          activeProviderId,
           deviceId: typeof stored.deviceId === 'string' && stored.deviceId.trim() ? stored.deviceId : current.deviceId,
           webdav: { ...DEFAULT_WEBDAV_CONFIG, ...(stored.webdav ?? {}) },
           s3: { ...DEFAULT_S3_CONFIG, ...(stored.s3 ?? {}) },
-          googleDrive: { ...DEFAULT_GOOGLE_DRIVE_CONFIG, ...(stored.googleDrive ?? {}) },
           isSyncing: false,
           progress: undefined,
         };

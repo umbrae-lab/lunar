@@ -68,7 +68,6 @@ export interface SyncProviderDescriptor {
   readonly icon: IconSource;
   readonly pluginId?: string;
   readonly available: boolean;
-  readonly comingSoon?: boolean;
 }
 
 // Remote sync payloads
