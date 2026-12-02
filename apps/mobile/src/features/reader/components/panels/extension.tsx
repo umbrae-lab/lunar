@@ -34,6 +34,7 @@ export function ExtensionPanel({ panel, isOpen, onOpenChange }: ExtensionPanelPr
           contentContainerClassName="px-0 pb-0!"
           detached
           enableOverDrag={false}
+          keyboardBlurBehavior="restore"
           snapPoints={['55%', '88%']}>
           <View className="px-5 pb-2 pt-5">
             <BottomSheet.Title className="text-xl text-foreground">{panel.title}</BottomSheet.Title>
