@@ -1,6 +1,8 @@
 import type { RitoPublication, RitoTocEntry, RitoReaderSession } from '@umbrae-labs/rito-rn';
 import type {
   LoadedReaderPublication,
+  ReaderBookSearchRequest,
+  ReaderBookSearchResult,
   ReaderFontRegistry,
   ReaderImageDecoder,
   ReaderLayoutRequest,
@@ -14,11 +16,12 @@ import { toReaderDisplayList } from '../../rito';
 import { discoverReaderInitialSpineHref } from '../../rito/epub-inspector';
 import type {
   RitoArtifact,
+  RitoArtifactRequest,
   RitoLayoutRequest,
   RitoNativePinnedFontFace,
   RitoNativeReaderModule,
 } from '../../rito/rito-native';
-import { toRitoSavedLocator } from '../../rito/saved-locator';
+import { safeTextOffset, toReaderLocator, toRitoSavedLocator } from '../../rito/saved-locator';
 import { LUNAR_READER_FONT_FAMILY } from '../../typography';
 import { ReaderImageByteCache } from '../cache/reader-image-cache';
 import { ReaderOperationQueue } from '../cache/reader-operation-queue';
@@ -36,6 +39,7 @@ import type {
   ReaderPaginationBackendReflowOptions,
   ReaderPaginationBackendResult,
 } from './pagination-backend';
+import { RitoBookSearch, type RitoSearchSessionOpener } from './rito-book-search';
 
 export interface RitoNativePaginationBackendOptions {
   readonly initialHref?: string;
@@ -131,9 +135,11 @@ export class RitoNativePaginationBackend implements ReaderBackgroundPaginationBa
       initialHref,
     );
     const { RitoReaderSession } = await import('@umbrae-labs/rito-rn');
-    const opened = await RitoReaderSession.open(new Uint8Array(options.data), request, options.pinnedFonts, {
-      native: this.config.native,
-    });
+    const { pinnedFonts } = options;
+    const { native } = this.config;
+    const openSession = (data: Uint8Array, request: RitoArtifactRequest) =>
+      RitoReaderSession.open(data, request, pinnedFonts, { native });
+    const opened = await openSession(new Uint8Array(options.data), request);
     readerPerformanceMark('reader.backend.firstArtifact', `artifactId=${opened.artifact.artifactId.toString()}`);
     const publicationMetadata = await opened.session.readPublication();
     const imageCache = options.imageCache ?? new ReaderImageByteCache();
@@ -148,6 +154,7 @@ export class RitoNativePaginationBackend implements ReaderBackgroundPaginationBa
       options.fontRegistry,
       options.imageDecoder,
       imageCache,
+      openSession,
     );
     await publication.prepare(opened.artifact);
     this.session = opened.session;
@@ -271,6 +278,7 @@ class RitoNativePublication implements LoadedReaderPublication {
   private readonly tocValue: LoadedReaderPublication['toc'];
   private readonly tocLabelsByHref: ReadonlyMap<string, string>;
   private readonly spine: RitoPublication['spine'];
+  private readonly bookSearch?: RitoBookSearch;
   private readonly operationQueue = new ReaderOperationQueue();
   // Registration is session-scoped. Check before readResource: otherwise each
   // page transfers the same (potentially multi-megabyte) font over JSI again.
@@ -288,6 +296,7 @@ class RitoNativePublication implements LoadedReaderPublication {
     private readonly fonts?: ReaderFontRegistry,
     private readonly imageDecoder?: ReaderImageDecoder,
     private readonly imageCache?: ReaderImageByteCache,
+    openSearchSession?: RitoSearchSessionOpener,
   ) {
     this.spreadMode = layout.typography.spreadMode;
     this.layoutValue = toReaderLayoutParameters(layout);
@@ -295,6 +304,7 @@ class RitoNativePublication implements LoadedReaderPublication {
     this.tocValue = publication.toc.map(toReaderToc);
     this.tocLabelsByHref = createTocLabelIndex(this.tocValue);
     this.spine = publication.spine;
+    if (openSearchSession) this.bookSearch = new RitoBookSearch(this.spine, this.tocLabelsByHref, openSearchSession);
     this.slots.set(0, { artifactId: first.artifactId });
     this.totalSpreadsValue =
       first.bookPageCount !== undefined ? spreadCountFromBookPages(first.bookPageCount, this.spreadMode) : undefined;
@@ -1273,34 +1283,17 @@ class RitoNativePublication implements LoadedReaderPublication {
         start: result.start,
         end: result.end,
         context: result.context,
-        locator: result.locator
-          ? {
-              spineIdref: this.spine.find((item) => item.href === result.locator?.href)?.idref ?? result.locator.href,
-              manifestHref: result.locator.href,
-              anchorId: result.locator.anchorId,
-              chapterProgress: result.locator.progression ?? 0,
-              sourcePoint: result.locator.sourcePoint
-                ? {
-                    nodePath: result.locator.sourcePoint.nodePath,
-                    textOffset: safeTextOffset(result.locator.sourcePoint.textOffset),
-                  }
-                : undefined,
-              sourceRange: result.locator.sourceRange
-                ? {
-                    start: {
-                      nodePath: result.locator.sourceRange.start.nodePath,
-                      textOffset: safeTextOffset(result.locator.sourceRange.start.textOffset),
-                    },
-                    end: {
-                      nodePath: result.locator.sourceRange.end.nodePath,
-                      textOffset: safeTextOffset(result.locator.sourceRange.end.textOffset),
-                    },
-                  }
-                : undefined,
-            }
-          : undefined,
+        locator: result.locator ? toReaderLocator(result.locator, this.spine) : undefined,
       })),
     };
+  }
+
+  async searchBook(
+    request: ReaderBookSearchRequest,
+    loadData: () => Promise<ArrayBuffer>,
+  ): Promise<ReaderBookSearchResult> {
+    if (!this.bookSearch || this.closed) throw new Error('There is no open publication to search.');
+    return this.bookSearch.search(request, this.artifactRequest, loadData);
   }
 
   private indexForArtifact(artifact: RitoArtifact): number {
@@ -1389,17 +1382,22 @@ class RitoNativePublication implements LoadedReaderPublication {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
-    await this.operationQueue.drain();
-    const artifactIds = this.collectArtifactIds();
-    this.slots.clear();
-    this.loadedFonts.clear();
-    this.retainedBoundaryArtifacts.clear();
-    this.retainedBoundaryKeepAlive.length = 0;
-    this.lastTurnSourceId = undefined;
-    this.preparedAdjacent = undefined;
-    this.activePeek = undefined;
-    for (const artifactId of artifactIds) await this.session.releaseArtifact(artifactId).catch(() => undefined);
-    await this.session.dispose();
+    const closeSearch = this.bookSearch?.close();
+    try {
+      await this.operationQueue.drain();
+      const artifactIds = this.collectArtifactIds();
+      this.slots.clear();
+      this.loadedFonts.clear();
+      this.retainedBoundaryArtifacts.clear();
+      this.retainedBoundaryKeepAlive.length = 0;
+      this.lastTurnSourceId = undefined;
+      this.preparedAdjacent = undefined;
+      this.activePeek = undefined;
+      for (const artifactId of artifactIds) await this.session.releaseArtifact(artifactId).catch(() => undefined);
+      await this.session.dispose();
+    } finally {
+      await closeSearch;
+    }
   }
 
   private collectArtifactIds(): Set<bigint> {
@@ -1632,12 +1630,6 @@ function describeError(error: unknown): string {
   return `status=${String(value.status ?? 'none')} message=${String(value.message ?? error)}`;
 }
 
-function safeTextOffset(value: bigint): number {
-  if (value > BigInt(Number.MAX_SAFE_INTEGER))
-    throw new RangeError('Rito source text offset exceeds JavaScript safe integer range.');
-  return Number(value);
-}
-
 function toReaderToc(entry: RitoTocEntry): import('../../contracts').ReaderTocEntry {
   type MutableEntry = { label: string; href: string; children: MutableEntry[] };
   const target =
@@ -1697,36 +1689,6 @@ function artifactMatchesTocTarget(
     (artifact.locator.href === targetBase || artifact.locator.href === href) &&
     (!targetAnchor || artifact.locator.anchorId === targetAnchor)
   );
-}
-
-function toReaderLocator(
-  locator: import('@umbrae-labs/rito-rn').RitoLocator,
-  spine: readonly RitoPublication['spine'][number][],
-): import('../../contracts').ReaderLocator {
-  return {
-    spineIdref: spine.find((item) => item.href === locator.href)?.idref ?? locator.href,
-    manifestHref: locator.href,
-    anchorId: locator.anchorId,
-    chapterProgress: locator.progression ?? 0,
-    sourcePoint: locator.sourcePoint
-      ? {
-          nodePath: locator.sourcePoint.nodePath,
-          textOffset: safeTextOffset(locator.sourcePoint.textOffset),
-        }
-      : undefined,
-    sourceRange: locator.sourceRange
-      ? {
-          start: {
-            nodePath: locator.sourceRange.start.nodePath,
-            textOffset: safeTextOffset(locator.sourceRange.start.textOffset),
-          },
-          end: {
-            nodePath: locator.sourceRange.end.nodePath,
-            textOffset: safeTextOffset(locator.sourceRange.end.textOffset),
-          },
-        }
-      : undefined,
-  };
 }
 
 function createTocLabelIndex(

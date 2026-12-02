@@ -14,7 +14,7 @@ import { ImageViewer } from '@/components/ui/image-viewer';
 import { ConfirmModal } from '@/components/ui/confirm-modal';
 import { useMarkInitialContentReady } from '@/hooks/use-mark-initial-content-ready';
 import { useTranslation } from '@/i18n';
-import { findReaderHitIndex } from '@/reader';
+import { findReaderHitIndex, normalizeReaderTextSelectionSearchQuery } from '@/reader';
 import { ReaderScrollSurface, ReaderSurface, useReaderPageTurn, useReaderScroll } from '@/reader/native';
 import type { ReaderOverlayRect, ReaderOverlaySource } from '@/reader/native';
 import {
@@ -28,6 +28,7 @@ import { Marks } from '../components/panels/marks';
 import { Toc } from '../components/panels/toc';
 import { Typography } from '../components/panels/typography';
 import { Appearance } from '../components/panels/appearance';
+import { BookSearch, BookSearchQueryLimit } from '../components/panels/book-search';
 import { Controls } from '../components/navigation/controls';
 import { getReaderChromeInsets } from '../components/navigation/layout';
 import { ReaderFloatingButton } from '../components/controls/floating-button';
@@ -271,6 +272,11 @@ export default function ReaderScreen() {
   );
   const panels = useReaderPanels(panelDescriptors);
   const { toggleControls, selectPanel, setPanelOpen } = panels;
+  const [bookSearch, setBookSearch] = useState<{ bookId: string; query: string; version: number }>();
+  const setBookSearchOpen = useCallback((open: boolean) => setPanelOpen('book-search', open), [setPanelOpen]);
+  useEffect(() => {
+    if (bookSearch && bookSearch.bookId !== bookId) setBookSearchOpen(false);
+  }, [bookId, bookSearch, setBookSearchOpen]);
   const {
     selection,
     textSelection,
@@ -632,6 +638,17 @@ export default function ReaderScreen() {
           onPress: () => void copySelection(),
         },
         {
+          key: 'book-search',
+          label: t('reader.bookSearchAction'),
+          name: 'search',
+          onPress: () => {
+            const query = normalizeReaderTextSelectionSearchQuery(selection.text).trim().slice(0, BookSearchQueryLimit);
+            if (!bookId || !query || !selectPanel('book-search')) return;
+            clearSelection();
+            setBookSearch((previous) => ({ bookId, query, version: (previous?.version ?? 0) + 1 }));
+          },
+        },
+        {
           key: 'excerpt',
           label: t('reader.excerptTitle'),
           name: 'quote',
@@ -913,6 +930,16 @@ export default function ReaderScreen() {
           snapshot={session.snapshot}
           toc={session.toc}
         />
+        {bookSearch && bookSearch.bookId === bookId && (
+          <BookSearch
+            key={`${bookSearch.bookId}:${bookSearch.version}`}
+            bookId={bookSearch.bookId}
+            initialQuery={bookSearch.query}
+            isOpen={isFocused && panels.activePanel === 'book-search'}
+            onOpenChange={setBookSearchOpen}
+            runtime={session.runtime}
+          />
+        )}
         <Marks
           isOpen={panels.activePanel === 'marks'}
           onOpenChange={(open) => panels.setPanelOpen('marks', open)}

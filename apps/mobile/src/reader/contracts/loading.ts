@@ -269,6 +269,30 @@ export interface ReaderSearchResponse {
   readonly results: readonly ReaderSearchResult[];
 }
 
+export interface ReaderBookSearchHit {
+  readonly context: string;
+  readonly locator: ReaderLocator;
+  readonly chapterNumber: number;
+  readonly chapterTitle?: string;
+}
+
+export interface ReaderBookSearchBatch {
+  readonly results: readonly ReaderBookSearchHit[];
+  readonly searchedChapters: number;
+  readonly totalChapters: number;
+}
+
+export interface ReaderBookSearchRequest {
+  readonly query: string;
+  readonly signal: AbortSignal;
+  /** Delivers newly found hits in spine order as each chapter completes. */
+  readonly onBatch: (batch: ReaderBookSearchBatch) => void;
+}
+
+export interface ReaderBookSearchResult {
+  readonly truncated: boolean;
+}
+
 export type ReaderFootnoteKind = 'footnote' | 'endnote' | 'rearnote' | 'note';
 
 export interface ReaderFootnote {
@@ -365,6 +389,7 @@ export interface ReaderPublicationView {
   resolveTextRangeGeometry?(request: ReaderTextRangeGeometryRequest): Promise<readonly ReaderTextRangeRect[]>;
   resolveExactSourceRange?(request: ReaderExactSourceRangeRequest): Promise<ReaderExactSourceRangeResolution>;
   search?(request: ReaderSearchRequest): Promise<ReaderSearchResponse>;
+  searchBook?(request: ReaderBookSearchRequest, loadData: () => Promise<ArrayBuffer>): Promise<ReaderBookSearchResult>;
   /**
    * The source position of the line at `point` (display-list units) on the
    * spread's page: a scrolled reader's position at rest, finer than its window.

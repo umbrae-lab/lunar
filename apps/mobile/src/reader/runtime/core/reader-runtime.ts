@@ -1,4 +1,6 @@
 import type {
+  ReaderBookSearchRequest,
+  ReaderBookSearchResult,
   ReaderFontFace,
   ReaderLayoutRequest,
   ReaderLocator,
@@ -31,6 +33,7 @@ export interface ReaderRuntime {
   getCurrentImageBytes(source: string): Uint8Array | undefined;
   readFootnote(key: string, spreadIndex?: number): Promise<ReaderFootnote | undefined>;
   search(request: ReaderSearchRequest): Promise<ReaderSearchResponse>;
+  searchBook(request: ReaderBookSearchRequest): Promise<ReaderBookSearchResult>;
   resolveTextRangeGeometry(request: ReaderTextRangeGeometryRequest): Promise<readonly ReaderTextRangeRect[]>;
   resolveExactSourceRange(request: ReaderExactSourceRangeRequest): Promise<ReaderExactSourceRangeResolution>;
   /**
