@@ -629,6 +629,8 @@ export interface SyncStorageDriver {
 export interface SyncAPI {
   /** A factory is resolved once per sync run so its driver can be bound to a connection. */
   registerProvider(id: string, driver: SyncStorageDriver | (() => SyncStorageDriver)): Disposable;
+  /** Selects a declared provider as the sync storage and opens Lunar's cloud sync settings. */
+  openSettings(id: string): void;
 }
 
 export interface HostServicesAPI {

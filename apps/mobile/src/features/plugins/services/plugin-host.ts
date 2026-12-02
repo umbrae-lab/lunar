@@ -71,6 +71,8 @@ export interface PluginUiBridge {
   configureCredential(pluginId: string, credentialId: string): Promise<void>;
   /** Opens Lunar's downloads page. */
   openDownloads(): void;
+  /** Selects the sync provider and opens Lunar's cloud sync settings. */
+  openSyncSettings(providerId: string): void;
 }
 
 /** Finishes or undoes an update once its first activation has succeeded or failed. */

@@ -7,6 +7,7 @@ import { ConfirmModal } from '@/components/ui/confirm-modal';
 import { useTranslation } from '@/i18n';
 import { ReaderExtensionProvider } from '@/features/reader';
 import { readGoogleDriveAccountStatus, syncProviderRegistry } from '@/features/sync';
+import { useSyncStore } from '@/stores';
 import { pluginIconSource } from '../domain/plugin-icons';
 import { getPluginRuntime, type PluginRuntime } from '../runtime/plugin-runtime';
 import { PluginCredentialSheet, type PluginCredentialTarget } from './plugin-credential-sheet';
@@ -65,6 +66,14 @@ export function PluginRuntimeProvider({ children }: PropsWithChildren) {
             });
           }),
         openDownloads: () => router.push('/plugins/downloads' as Href),
+        openSyncSettings: (providerId) => {
+          const sync = useSyncStore.getState();
+          if (sync.activeProviderId !== providerId) {
+            sync.setActiveProviderId(providerId);
+            sync.clearSyncError();
+          }
+          router.push('/settings/sync' as Href);
+        },
       }),
     [router, runtime, toast],
   );

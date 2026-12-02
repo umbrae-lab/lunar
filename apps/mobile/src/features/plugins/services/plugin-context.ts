@@ -773,15 +773,23 @@ function createPluginSync(
   track: (cleanup: () => void) => Disposable,
 ): SyncAPI {
   const manifest = entry.plugin.manifest;
+  const requireDeclared = (id: string) => {
+    if (!hasPermission(manifest, 'sync.provider')) {
+      throw new LunarPluginError('PERMISSION_DENIED', 'The sync.provider permission is required');
+    }
+    if (!manifest.contributes.syncProviders.some((item) => item.id === id)) {
+      throw new LunarPluginError('INVALID_ARGUMENT', `Sync provider "${id}" is not declared in the manifest`);
+    }
+  };
   return {
+    openSettings(id) {
+      live();
+      requireDeclared(id);
+      host.deps.ui.openSyncSettings(`plugin:${entry.plugin.id}:${id}`);
+    },
     registerProvider(id, driver) {
       live();
-      if (!hasPermission(manifest, 'sync.provider')) {
-        throw new LunarPluginError('PERMISSION_DENIED', 'The sync.provider permission is required');
-      }
-      if (!manifest.contributes.syncProviders.some((item) => item.id === id)) {
-        throw new LunarPluginError('INVALID_ARGUMENT', `Sync provider "${id}" is not declared in the manifest`);
-      }
+      requireDeclared(id);
       if (generation.syncProviders.has(id)) {
         throw new LunarPluginError('INVALID_ARGUMENT', `Sync provider "${id}" is already registered`);
       }

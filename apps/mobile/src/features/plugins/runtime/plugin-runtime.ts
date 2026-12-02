@@ -88,6 +88,7 @@ function createPluginRuntime(): PluginRuntime {
     openRoute: () => undefined,
     configureCredential: async () => undefined,
     openDownloads: () => undefined,
+    openSyncSettings: () => undefined,
   };
   let connectedUi = disconnected;
   const ui: PluginUiBridge = {
@@ -96,6 +97,7 @@ function createPluginRuntime(): PluginRuntime {
     openRoute: (pluginId, pageId, params) => connectedUi.openRoute(pluginId, pageId, params),
     configureCredential: (pluginId, credentialId) => connectedUi.configureCredential(pluginId, credentialId),
     openDownloads: () => connectedUi.openDownloads(),
+    openSyncSettings: (providerId) => connectedUi.openSyncSettings(providerId),
   };
   const storage = lazyStorage();
   const recordsPromise = getLunarDatabase().then((database) => new SQLitePluginRecordRepository(database));

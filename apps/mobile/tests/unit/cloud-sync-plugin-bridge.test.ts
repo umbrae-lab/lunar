@@ -154,4 +154,28 @@ describe('plugin sync provider bridge', () => {
     expect(await secondRun.testConnection()).toEqual({ ok: true, message: '2' });
     expect(await firstRun.testConnection()).toEqual({ ok: true, message: '1' });
   });
+
+  it('opens cloud sync settings only for declared providers', async () => {
+    const code = `
+      const { definePlugin } = require('@umbrae-labs/lunar-plugin-sdk');
+      module.exports = definePlugin({ activate(ctx) { globalThis.__syncCtx = ctx; } });
+    `;
+    const id = 'org.example.open-sync';
+    const installed = plugin(code, {
+      manifest: manifest({
+        id,
+        permissions: [{ name: 'sync.provider', reason: 'Provide an account sync backend' }],
+        contributes: { syncProviders: [{ id: 'drive', title: 'Drive' }] },
+      }),
+    });
+    const { host, deps } = createTestHost();
+    host.setPlugins([{ plugin: installed, enabled: true }]);
+    await host.ensureActive(id);
+    const ctx = (globalThis as { __syncCtx?: { sync: { openSettings(id: string): void } } }).__syncCtx!;
+
+    ctx.sync.openSettings('drive');
+    expect(deps.ui.openSyncSettings).toHaveBeenCalledWith(`plugin:${id}:drive`);
+    expect(() => ctx.sync.openSettings('other')).toThrow(/not declared/);
+    expect(deps.ui.openSyncSettings).toHaveBeenCalledTimes(1);
+  });
 });
