@@ -146,9 +146,9 @@ pnpm android
 
 ## 官方插件
 
-在 **Actions → Official plugins → Run workflow** 选择执行模式。`dry-run` 可在任意分支运行，检查四个插件并上传未签名的 `.lunar-plugin` 供开发模式安装验证。`signed-candidate` 与 `publish` 只能在 `main` 运行。两者都上传签名包、每个插件的 `entries/<id>.json` 和只含官方插件的 `official-only-preview/`。`publish` 还在当前提交创建 `official-plugins-<commit>` GitHub Release，上传同一批签名包。插件 Release 不参与应用的 Latest 选择。发布插件更新时，同步递增对应 `manifest.json` 和 `package.json` 的版本。
+在 **Actions → Official plugins → Run workflow** 选择执行模式。四个插件合入后，`dry-run` 可在任意包含完整插件目录的分支运行，检查并上传未签名的 `.lunar-plugin` 供开发模式安装验证。`signed-candidate` 与 `publish` 只能在 `main` 运行。两者都上传签名包、每个插件的 `entries/<id>.json` 和只含官方插件的 `official-only-preview/`。`publish` 还在当前提交创建 `official-plugins-<commit>` GitHub Release，上传同一批签名包。插件 Release 不参与应用的 Latest 选择。发布插件更新时，同步递增对应 `manifest.json` 和 `package.json` 的版本。
 
-在 GitHub Actions 配置 `LUNAR_OFFICIAL_PLUGIN_SIGNING_KEY` 与 `LUNAR_MARKET_SIGNING_KEY`，分别保存作者和市场的 Ed25519 PKCS#8 PEM。更新时沿用作者密钥，市场签名密钥的公钥应匹配线上市场配置。首次创建作者密钥可使用 `lunar-plugin keygen author.pem`，私钥保存在受控存储中。签名候选的条目指向该提交的 Release，部署市场索引前确认 Release 已公开且其中的包与条目摘要匹配。上传中断后重试会核对草稿指向的提交，补齐附件并验证，再公开发布。同一标签已公开时，工作流会核对附件是否与本次产物一致。
+在 GitHub 的 **Settings → Environments** 创建 `official-plugin-signing`，将部署分支限制为 `main`，并在该环境配置 `LUNAR_OFFICIAL_PLUGIN_SIGNING_KEY` 与 `LUNAR_MARKET_SIGNING_KEY`，分别保存作者和市场的 Ed25519 PKCS#8 PEM。`official-plugin-dry-run` 环境无需密钥。更新时沿用作者密钥，市场签名密钥的公钥应匹配线上市场配置。首次创建作者密钥可使用 `lunar-plugin keygen author.pem`，私钥保存在受控存储中。签名候选的条目指向该提交的 Release，部署市场索引前确认 Release 已公开且其中的包与条目摘要匹配。每次完整重跑都有独立附件，单独重跑发布任务仍读取原打包产物。工作流公开 Release 前会下载草稿附件并核对字节。同一标签已公开时，工作流会核对附件是否与本次产物一致。
 
 市场配置站点独立部署，工作流生成索引预览供核验。发布时，把已审核的 `entries/<id>.json` 按插件 ID 合并到市场当前的条目目录，保留其他插件条目。若维护方只保存了已签名的线上索引，从已验证索引的 `JSON.parse(index.payload).plugins` 导出每个条目，再按 ID 替换本次更新的条目。签名时继续使用线上 `indexUrl` 和可选 `githubMirror`。以下示例适用于同目录索引，`entries/` 包含合并后的完整条目集合。
 

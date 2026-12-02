@@ -20,10 +20,13 @@ jobs:
   package:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    environment: ${{ inputs.mode == 'dry-run' && 'official-plugin-dry-run' || 'official-plugin-signing' }}
     outputs:
       tag: ${{ steps.target.outputs.tag }}
+      artifact: ${{ steps.target.outputs.artifact }}
     env:
       MODE: ${{ inputs.mode }}
+      OFFICIAL_PLUGINS: wenku8 lnovel ask-book google-drive
     steps:
       - name: Select the source commit and release tag
         id: target
@@ -33,10 +36,21 @@ jobs:
             exit 1
           fi
           echo "tag=official-plugins-$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          echo "artifact=official-plugins-$MODE-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Check that all official plugins are present
+        run: |
+          missing=0
+          for name in $OFFICIAL_PLUGINS; do
+            if [[ ! -f "plugins/$name/manifest.json" || ! -f "plugins/$name/package.json" ]]; then
+              echo "::error::Missing plugins/$name. Merge the official plugin PRs before running this workflow."
+              missing=1
+            fi
+          done
+          exit "$missing"
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -44,8 +58,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Check official plugins
         run: |
-          pnpm --filter @lunar/plugin-wenku8 --filter @lunar/plugin-lnovel \
-            --filter @lunar/plugin-ask-book --filter @lunar/plugin-google-drive run check
+          filters=()
+          for name in $OFFICIAL_PLUGINS; do
+            filters+=(--filter "./plugins/$name")
+          done
+          pnpm "${filters[@]}" --fail-if-no-match run check
       - name: Pack plugins and prepare signed market entries
         env:
           RELEASE_TAG: ${{ steps.target.outputs.tag }}
@@ -81,7 +98,7 @@ jobs:
             unset AUTHOR_SIGNING_KEY MARKET_SIGNING_KEY
           fi
 
-          for name in wenku8 lnovel ask-book google-drive; do
+          for name in $OFFICIAL_PLUGINS; do
             project="$GITHUB_WORKSPACE/plugins/$name"
             read -r id version < <(node -p 'const { id, version } = require(process.argv[1]); `${id} ${version}`' "$project/manifest.json")
             asset="$id-$version.lunar-plugin"
@@ -103,7 +120,7 @@ jobs:
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: official-plugins-${{ inputs.mode }}-${{ github.sha }}
+          name: ${{ steps.target.outputs.artifact }}
           path: artifacts/official-plugins
           if-no-files-found: error
           retention-days: 7
@@ -118,7 +135,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: official-plugins-publish-${{ github.sha }}
+          name: ${{ needs.package.outputs.artifact }}
           path: artifacts
       - name: Publish the verified archives
         env:
@@ -127,31 +144,41 @@ jobs:
           RELEASE_TAG: ${{ needs.package.outputs.tag }}
         run: |
           set -euo pipefail
-          if tagged_commit=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha 2>/dev/null); then
+          if tag_result=$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --silent 2>&1); then
+            tagged_commit=$(gh api "repos/$GH_REPO/commits/tags/$RELEASE_TAG" --jq .sha)
             if [[ "$tagged_commit" != "$GITHUB_SHA" ]]; then
               echo 'The release tag already points to another commit.' >&2
               exit 1
             fi
+          elif [[ "$tag_result" != *'(HTTP 404)'* ]]; then
+            printf '%s\n' "$tag_result" >&2
+            exit 1
           fi
-          if is_draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+          if release_result=$(gh release view "$RELEASE_TAG" --json isDraft,targetCommitish 2>&1); then
+            is_draft=$(jq -r '.isDraft' <<< "$release_result")
             if [[ "$is_draft" == true ]]; then
-              draft_commit=$(gh release view "$RELEASE_TAG" --json targetCommitish --jq .targetCommitish)
+              draft_commit=$(jq -r '.targetCommitish' <<< "$release_result")
               if [[ "$draft_commit" != "$GITHUB_SHA" ]]; then
                 echo 'The existing release draft targets another commit.' >&2
                 exit 1
               fi
-              gh release upload "$RELEASE_TAG" artifacts/packages/*.lunar-plugin --clobber
             fi
-            published="$RUNNER_TEMP/official-plugins-existing"
-            gh release download "$RELEASE_TAG" --pattern '*.lunar-plugin' --dir "$published"
-            diff -qr artifacts/packages "$published"
-            if [[ "$is_draft" == true ]]; then
-              gh release edit "$RELEASE_TAG" --draft=false --latest=false
-            fi
-          else
+          elif [[ "$release_result" == 'release not found' || "$release_result" == *'(HTTP 404)'* ]]; then
             gh release create "$RELEASE_TAG" \
               --target "$GITHUB_SHA" --draft --latest=false --title "Official plugins · ${GITHUB_SHA:0:12}" \
               --notes "Signed official plugin packages built from $GITHUB_SHA."
-            gh release upload "$RELEASE_TAG" artifacts/packages/*.lunar-plugin
+            is_draft=true
+          else
+            printf '%s\n' "$release_result" >&2
+            exit 1
+          fi
+          if [[ "$is_draft" == true ]]; then
+            gh release upload "$RELEASE_TAG" artifacts/packages/*.lunar-plugin --clobber
+          fi
+          published=$(mktemp -d)
+          trap 'rm -rf "$published"' EXIT
+          gh release download "$RELEASE_TAG" --pattern '*.lunar-plugin' --dir "$published"
+          diff -qr artifacts/packages "$published"
+          if [[ "$is_draft" == true ]]; then
             gh release edit "$RELEASE_TAG" --draft=false --latest=false
           fi
