@@ -14,7 +14,7 @@ import { ImageViewer } from '@/components/ui/image-viewer';
 import { ConfirmModal } from '@/components/ui/confirm-modal';
 import { useMarkInitialContentReady } from '@/hooks/use-mark-initial-content-ready';
 import { useTranslation } from '@/i18n';
-import { findReaderHitIndex } from '@/reader';
+import { findReaderHitIndex, normalizeReaderTextSelectionSearchQuery } from '@/reader';
 import { ReaderScrollSurface, ReaderSurface, useReaderPageTurn, useReaderScroll } from '@/reader/native';
 import type { ReaderOverlayRect, ReaderOverlaySource } from '@/reader/native';
 import {
@@ -28,6 +28,7 @@ import { Marks } from '../components/panels/marks';
 import { Toc } from '../components/panels/toc';
 import { Typography } from '../components/panels/typography';
 import { Appearance } from '../components/panels/appearance';
+import { BookSearch, BookSearchQueryLimit, type BookSearchRequest } from '../components/panels/book-search';
 import { Controls } from '../components/navigation/controls';
 import { getReaderChromeInsets } from '../components/navigation/layout';
 import { ReaderFloatingButton } from '../components/controls/floating-button';
@@ -51,6 +52,7 @@ import { useReaderNote } from '../hooks/highlights/use-reader-note';
 import { useReaderSelection } from '../hooks/selection/use-reader-selection';
 import { useReaderContentActions } from '../hooks/content/use-reader-content-actions';
 import { useBuiltinReaderPanels, useReaderPanels } from '../hooks/controls/use-reader-panels';
+import { useReaderSearchHitMark } from '../hooks/controls/use-reader-search-hit-mark';
 import { useReaderViewport } from '../hooks/controls/use-reader-viewport';
 import { useReaderVolumeKeys } from '../hooks/controls/use-reader-volume-keys';
 import { useReaderSession } from '../hooks/session/use-reader-session';
@@ -271,6 +273,12 @@ export default function ReaderScreen() {
   );
   const panels = useReaderPanels(panelDescriptors);
   const { toggleControls, selectPanel, setPanelOpen } = panels;
+  const [bookSearch, setBookSearch] = useState<BookSearchRequest>();
+  const currentBookSearch = bookSearch?.bookId === bookId ? bookSearch : undefined;
+  const setBookSearchOpen = useCallback((open: boolean) => setPanelOpen('book-search', open), [setPanelOpen]);
+  useEffect(() => {
+    if (bookSearch && bookSearch.bookId !== bookId) setBookSearchOpen(false);
+  }, [bookId, bookSearch, setBookSearchOpen]);
   const {
     selection,
     textSelection,
@@ -534,12 +542,14 @@ export default function ReaderScreen() {
     () => createReaderExtensionDecorationResolver(extensions.decorations, decorationColors),
     [decorationColors, extensions.decorations],
   );
+  const searchHitMark = useReaderSearchHitMark(session.snapshot, selectionFillColor);
   const overlaySources = useMemo<readonly ReaderOverlaySource[]>(
     () => [
       { key: 'highlights', resolvePage: resolvePageHighlights, current: resolvedHighlightOverlays },
       { key: 'extensions', resolvePage: resolvePageDecorations },
+      ...(searchHitMark.source ? [searchHitMark.source] : []),
     ],
-    [resolvePageDecorations, resolvePageHighlights, resolvedHighlightOverlays],
+    [resolvePageDecorations, resolvePageHighlights, resolvedHighlightOverlays, searchHitMark.source],
   );
   const sessionBook = useMemo(
     () =>
@@ -630,6 +640,17 @@ export default function ReaderScreen() {
           label: t('reader.copySelection'),
           name: 'copy',
           onPress: () => void copySelection(),
+        },
+        {
+          key: 'book-search',
+          label: t('reader.bookSearchAction'),
+          name: 'search',
+          onPress: () => {
+            const query = normalizeReaderTextSelectionSearchQuery(selection.text).trim().slice(0, BookSearchQueryLimit);
+            if (!bookId || !query || !selectPanel('book-search')) return;
+            clearSelection();
+            setBookSearch((previous) => ({ bookId, query, version: (previous?.version ?? 0) + 1 }));
+          },
         },
         {
           key: 'excerpt',
@@ -912,6 +933,14 @@ export default function ReaderScreen() {
           runtime={session.runtime}
           snapshot={session.snapshot}
           toc={session.toc}
+        />
+        {/* HeroUI opens after the mounted drawer transitions from closed to open. */}
+        <BookSearch
+          request={currentBookSearch}
+          isOpen={isFocused && currentBookSearch !== undefined && panels.activePanel === 'book-search'}
+          onOpenChange={setBookSearchOpen}
+          onResultNavigated={searchHitMark.markResult}
+          runtime={session.runtime}
         />
         <Marks
           isOpen={panels.activePanel === 'marks'}

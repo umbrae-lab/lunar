@@ -2,10 +2,12 @@ import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from '@/i18n';
 import type { TabBarItem } from '../../components/navigation/tab-bar';
 
-export type BuiltinReaderPanel = 'toc' | 'marks' | 'progress' | 'appearance' | 'typography';
+export type BuiltinReaderPanel = 'toc' | 'marks' | 'progress' | 'appearance' | 'typography' | 'book-search';
 
-/** A drawer reachable from the reader's tab bar; built-in and extension panels share this shape. */
-export type ReaderPanelDescriptor = TabBarItem;
+/** Describes a reader drawer and whether it is also reachable from the tab bar. */
+export interface ReaderPanelDescriptor extends TabBarItem {
+  readonly hideFromTabBar?: boolean;
+}
 
 export function useBuiltinReaderPanels(isReady: boolean): readonly ReaderPanelDescriptor[] {
   const { t } = useTranslation();
@@ -39,6 +41,13 @@ export function useBuiltinReaderPanels(isReady: boolean): readonly ReaderPanelDe
         accessibilityLabel: t('reader.openTypography'),
         name: 'textSize',
       },
+      {
+        key: 'book-search',
+        accessibilityLabel: t('reader.bookSearchTitle'),
+        name: 'search',
+        isDisabled: !isReady,
+        hideFromTabBar: true,
+      },
     ],
     [isReady, t],
   );
@@ -48,6 +57,7 @@ export function useReaderPanels(panels: readonly ReaderPanelDescriptor[]) {
   const [requestedPanel, setActivePanel] = useState<string>();
   // A panel whose extension was removed while open must not keep blocking the page.
   const activePanel = panels.some((panel) => panel.key === requestedPanel) ? requestedPanel : undefined;
+  const tabItems = useMemo(() => panels.filter((panel) => !panel.hideFromTabBar), [panels]);
   const [controlsVisible, setControlsVisible] = useState(true);
   const hideControls = useCallback(() => setControlsVisible(false), []);
   const toggleControls = useCallback(() => setControlsVisible((value) => !value), []);
@@ -66,5 +76,5 @@ export function useReaderPanels(panels: readonly ReaderPanelDescriptor[]) {
     [panels, setPanelOpen],
   );
 
-  return { activePanel, controlsVisible, hideControls, toggleControls, setPanelOpen, selectPanel, tabItems: panels };
+  return { activePanel, controlsVisible, hideControls, toggleControls, setPanelOpen, selectPanel, tabItems };
 }

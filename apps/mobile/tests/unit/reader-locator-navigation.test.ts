@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ReaderFontRegistry, ReaderLocator, ReaderTextRangeGeometryRequest, ReaderTextRangeRect } from '../../src/reader/contracts';
+import type { ReaderBookSearchHit, ReaderFontRegistry, ReaderLocator, ReaderTextRangeGeometryRequest, ReaderTextRangeRect } from '../../src/reader/contracts';
 import type { RitoTextRangeRequest } from '@umbrae-labs/rito-rn';
 import type { RitoArtifact, RitoBackgroundAdvance } from '@umbrae-labs/rito-rn';
 import type { RitoArtifactRequest } from '@umbrae-labs/rito-rn';
@@ -63,7 +63,8 @@ async function setup(options: { completed?: boolean; runtime?: boolean; spreadMo
     nextRequestId: 2n,
     readResource: vi.fn(async () => ({ bytes: new Uint8Array([1, 2, 3]) })),
     readPublication: async () => ({ metadata: { title: 'Book', language: 'en', identifier: 'book' }, toc: [],
-      spine: [{ idref: 'first', href: 'first.xhtml' }, { idref: 'second', href: 'second.xhtml' }] }),
+      spine: [{ idref: 'first', href: 'first.xhtml', spineIndex: 0, linearIndex: 0 },
+        { idref: 'second', href: 'second.xhtml', spineIndex: 1, linearIndex: 1 }] }),
     getArtifact: (id: bigint) => artifacts.get(id),
     readPage: vi.fn(async (artifactId: bigint, pageIndex: number) => ({ artifactId, pageIndex, hits: [], semantics: [],
       text: artifacts.get(artifactId)!.locator.href, textLength: 1n, textRuns: [] })),
@@ -119,6 +120,60 @@ async function setup(options: { completed?: boolean; runtime?: boolean; spreadMo
     data: new ArrayBuffer(0), revisionId: 1, operationId: 1, signal: new AbortController().signal });
   return { backend, publication, session, destination, runtime, loadData, layout };
 }
+
+it('finds a match in an unread chapter and jumps to its exact location through the visible session', async () => {
+  const { runtime, loadData, session } = await setup({ runtime: true });
+  const source = runtime.getSnapshot();
+  const segment = { blockIndex: 0, lineIndex: 0, runIndex: 0, charIndex: 0 };
+  const searchSession = {
+    nextRequestId: 2n,
+    requestArtifact: vi.fn(async ({ sessionId, locator }: RitoArtifactRequest) => ({
+      ...artifact(2n, locator.href),
+      sessionId,
+    })),
+    adoptForeground: vi.fn(async () => undefined),
+    releaseArtifact: vi.fn(async () => undefined),
+    search: vi.fn(async ({ artifactId, query }: { artifactId: bigint; query: string }) => ({
+      artifactId,
+      query,
+      searchedPageCount: 2,
+      truncated: false,
+      results: artifactId === 1n ? [] : [{
+        pageIndex: 1,
+        spreadIndex: 1,
+        context: 'Second chapter has the match',
+        start: segment,
+        end: { ...segment, charIndex: 5 },
+        locator: { href: 'second.xhtml', sourcePoint: { nodePath: [1], textOffset: 12n } },
+      }],
+    })),
+    dispose: vi.fn(async () => undefined),
+  };
+  openSession.mockImplementationOnce(async (_: Uint8Array, { sessionId }: RitoArtifactRequest) => ({
+    session: searchSession,
+    artifact: { ...artifact(1n, 'first.xhtml'), sessionId },
+  }));
+  try {
+    const hits: ReaderBookSearchHit[] = [];
+    await runtime.searchBook({
+      query: 'match',
+      signal: new AbortController().signal,
+      onBatch: ({ results }) => hits.push(...results),
+    });
+    expect(loadData).toHaveBeenCalledTimes(2);
+    expect(session.requestArtifact).not.toHaveBeenCalled();
+    expect(runtime.getSnapshot()).toBe(source);
+    expect(hits).toHaveLength(1);
+    const reached = await runtime.goToLocator(hits[0].locator);
+    expect(session.requestArtifact).toHaveBeenCalledWith(expect.objectContaining({
+      locator: { href: 'second.xhtml', sourcePoint: { nodePath: [1], textOffset: 12n } },
+    }));
+    expect(reached.position?.locator?.manifestHref).toBe('second.xhtml');
+    expect(searchSession.dispose).toHaveBeenCalledOnce();
+  } finally {
+    await runtime.close();
+  }
+});
 
 describe('reader text geometry ownership', () => {
   const request: ReaderTextRangeGeometryRequest = {

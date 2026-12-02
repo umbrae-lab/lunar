@@ -1,6 +1,8 @@
 import type { SkFont } from '@shopify/react-native-skia';
 
 import type {
+  ReaderBookSearchRequest,
+  ReaderBookSearchResult,
   ReaderFontFace,
   ReaderLayoutRequest,
   ReaderLocator,
@@ -890,6 +892,15 @@ export class LunarReaderRuntime implements ReaderRuntime {
     return revision === this.snapshot.revisionId
       ? response
       : { query: request.query, truncated: false, searchedPageCount: 0, results: [] };
+  }
+
+  async searchBook(request: ReaderBookSearchRequest): Promise<ReaderBookSearchResult> {
+    const publication = this.publication;
+    const book = this.request;
+    if (!publication?.searchBook || !book || this.snapshot.phase !== 'ready') {
+      throw new Error('The reader is not ready for book search.');
+    }
+    return publication.searchBook(request, () => this.loadData(book));
   }
 
   /** The open layout's page margins in display-list units; zero before a book opens. */
