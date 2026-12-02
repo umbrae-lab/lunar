@@ -11,7 +11,7 @@
   "account.confirmDisconnect": "Disconnect Google Drive?",
   "account.confirmDisconnectBody": "Disconnecting stops sync on this device. Your books and remote sync data stay in your account.",
   "account.notConnected": "Connect a Google account to use Google Drive for Lunar sync.",
-  "account.signedIn": "Connected as {email}",
+  "account.signedIn": "Connected as {{email}}",
   "account.nextStep": "Choose Google Drive under Settings → Cloud Sync, then enable sync.",
   "account.unsupported": "Google Drive sync requires a Lunar Android build with Google Play services.",
   "account.failed": "Google Drive could not complete the request."
