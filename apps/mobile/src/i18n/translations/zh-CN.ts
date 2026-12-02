@@ -339,6 +339,7 @@ export const zhCN = {
       'reader.decorations': '在正文上绘制标记',
       'library.import': '向书库导入书籍',
       'sync.provider': '提供自定义云同步存储源',
+      'sync.googleDrive': '连接 Google Drive 进行云同步',
       network: '访问任意网站',
     },
     safeModeTitle: '安全模式',

@@ -1,0 +1,18 @@
+{
+  "name": "Google Drive",
+  "description": "通过 Google Drive 同步 Lunar 的书库与阅读数据。",
+  "permission.provider": "在 Lunar 云同步设置中提供 Google Drive 存储源。",
+  "permission.drive": "将 Lunar 同步数据保存到 Google Drive 的应用数据目录。",
+  "provider.description": "Google Drive 中的 Lunar 应用数据",
+  "account.connect": "连接 Google Drive",
+  "account.reconnect": "重新连接",
+  "account.disconnect": "断开连接",
+  "account.disconnected": "已断开 Google Drive",
+  "account.confirmDisconnect": "断开 Google Drive 连接？",
+  "account.confirmDisconnectBody": "断开后，此设备会停止使用 Google Drive 同步。书籍和远端同步数据仍保留在原账户中。",
+  "account.notConnected": "连接 Google 账户后，即可使用 Google Drive 同步。",
+  "account.signedIn": "已连接 {email}",
+  "account.nextStep": "在「设置 → 云同步」中选择 Google Drive，然后开启同步。",
+  "account.unsupported": "Google Drive 同步需要支持 Google Play 服务的 Lunar Android 版本。",
+  "account.failed": "Google Drive 未能完成操作。"
+}
