@@ -18,12 +18,21 @@ describe('Wenku8 book input', () => {
     ' 3140 ',
     'https://www.wenku8.net/book/3140.htm?charset=utf-8',
     'http://wenku8.cc/wap/article/articleinfo.php?id=3140',
+    'www.wenku8.net/book/3140.htm',
+    '《书名》https://www.wenku8.net/book/3140.htm）快来看',
+    'https://www.wenku8.net/novel/3/3140/index.htm',
+    'https://www.wenku8.net/novel/3/3140/123456.htm',
+    'https://www.wenku8.net/modules/article/reader.php?aid=3140',
   ])('opens book 3140 from %s', (input) => expect(parseBookId(input)).toBe('3140'));
 
-  it.each(['0', 'title', 'https://www.wenku8.net.example/book/3140.htm', 'https://www.wenku8.net/book/0.htm'])(
-    'rejects %s',
-    (input) => expect(parseBookId(input)).toBeUndefined(),
-  );
+  it.each([
+    '0',
+    'title',
+    'https://www.wenku8.net.example/book/3140.htm',
+    'https://www.wenku8.net/book/0.htm',
+    'https://www.wenku8.net:8443/book/3140.htm',
+    'https://www.wenku8.net/novel/2/3140/index.htm',
+  ])('rejects %s', (input) => expect(parseBookId(input)).toBeUndefined());
 });
 
 describe('Wenku8 home feed', () => {

@@ -33,14 +33,23 @@ const WAP_PAGE_SIZE = 20_000;
 const MAX_CATALOG_PAGES = 40;
 const MAX_CHAPTER_PAGES = 40;
 
-/** Accepts a book ID or a book page URL from either known Wenku8 mirror. */
+/** A Wenku8 address inside pasted text, such as a share message; the scheme may be missing. */
+const PASTED_URL =
+  /(?:^|[^\w.-])((?:https?:\/\/)?(?:www\.)?wenku8\.(?:cc|net)(?::\d+)?\/[^\s，。！？、）)」』】"'<>]*)/i;
+
+/**
+ * Accepts a book ID, or a book, catalogue or chapter page URL from either known Wenku8 mirror,
+ * also when the URL sits inside pasted text.
+ */
 export function parseBookId(value: string): string | undefined {
   const input = value.trim();
   if (/^[1-9]\d*$/.test(input)) return input;
 
+  const pasted = PASTED_URL.exec(input)?.[1];
+  if (!pasted) return undefined;
   let url: URL;
   try {
-    url = new URL(input);
+    url = new URL(/^https?:\/\//i.test(pasted) ? pasted : `https://${pasted}`);
   } catch {
     return undefined;
   }
@@ -53,10 +62,22 @@ export function parseBookId(value: string): string | undefined {
   ) {
     return undefined;
   }
-  const id =
-    url.pathname === '/wap/article/articleinfo.php'
-      ? url.searchParams.get('id')
-      : /^\/book\/([1-9]\d*)\.htm$/.exec(url.pathname)?.[1];
+  return bookIdFromPath(url);
+}
+
+function bookIdFromPath(url: URL): string | undefined {
+  const path = url.pathname;
+  let id: string | null | undefined;
+  if (path === '/wap/article/articleinfo.php' || path === '/modules/article/articleinfo.php') {
+    id = url.searchParams.get('id');
+  } else if (path === '/modules/article/reader.php') {
+    id = url.searchParams.get('aid');
+  } else {
+    id = /^\/book\/([1-9]\d*)\.htm$/.exec(path)?.[1];
+    // Catalogue and chapter pages live under /novel/<id ÷ 1000>/<id>/.
+    const catalog = /^\/novel\/(\d+)\/([1-9]\d*)\/(?:index\.htm|\d+\.htm)?$/.exec(path);
+    if (!id && catalog && Math.floor(Number(catalog[2]) / 1_000) === Number(catalog[1])) id = catalog[2];
+  }
   return id && /^[1-9]\d*$/.test(id) ? id : undefined;
 }
 
