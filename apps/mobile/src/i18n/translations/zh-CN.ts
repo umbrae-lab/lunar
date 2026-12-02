@@ -636,6 +636,10 @@ export const zhCN = {
     credentialsSaved: '配置已保存',
     credentialsSaveFailed: '配置保存失败',
     providerSection: '云同步提供商',
+    builtinProviderDescriptions: {
+      webdav: 'Nextcloud、坚果云、NAS、Alist / OpenList',
+      s3: 'AWS S3、Cloudflare R2、MinIO、阿里云 OSS、腾讯云 COS',
+    },
     pluginProviderHint: '也可通过安装同步插件扩展其他网盘或自定义同步源。',
     webdavConfig: 'WebDAV 配置',
     webdavUrl: '服务器地址',

@@ -8,6 +8,7 @@ import { useCSSVariable } from 'uniwind';
 
 import { Icon } from '@/components/ui/icon';
 import { useTranslation } from '@/i18n';
+import { BUILTIN_S3_PROVIDER_ID, BUILTIN_WEBDAV_PROVIDER_ID } from '@/stores';
 import type { SyncProviderDescriptor } from '../domain/sync-types';
 import type { SyncProviderAccountStatuses } from '../hooks/use-sync-provider-accounts';
 
@@ -47,6 +48,12 @@ export function SyncProviderSheet({
           <ListGroup className="overflow-hidden rounded-2xl bg-surface dark:bg-surface-secondary">
             {providers.map((provider, index) => {
               const selected = provider.id === activeProviderId;
+              const description =
+                provider.id === BUILTIN_WEBDAV_PROVIDER_ID
+                  ? t('sync.builtinProviderDescriptions.webdav')
+                  : provider.id === BUILTIN_S3_PROVIDER_ID
+                    ? t('sync.builtinProviderDescriptions.s3')
+                    : provider.description;
               const accountState = provider.account ? accountStatuses.get(provider.id)?.state : undefined;
               const accountLabel =
                 accountState === 'disconnected'
@@ -59,7 +66,7 @@ export function SyncProviderSheet({
                   {index > 0 ? <Separator className="mx-4 bg-border dark:bg-surface-tertiary/60" /> : null}
                   <ListGroup.Item
                     accessibilityRole="radio"
-                    accessibilityState={{ selected }}
+                    accessibilityState={{ checked: selected }}
                     accessibilityHint={
                       accountState === 'disconnected'
                         ? t('sync.account.connectFirst', { provider: provider.title })
@@ -79,9 +86,9 @@ export function SyncProviderSheet({
                         style={{ color: selected ? activeColor : foreground }}>
                         {provider.title}
                       </ListGroup.ItemTitle>
-                      {provider.description ? (
+                      {description ? (
                         <ListGroup.ItemDescription className="mt-0.5 text-sm leading-5 text-muted">
-                          {provider.description}
+                          {description}
                         </ListGroup.ItemDescription>
                       ) : null}
                     </ListGroup.ItemContent>

@@ -647,6 +647,10 @@ export const en: TranslationSchema<typeof zhCN> = {
     credentialsSaved: 'Configuration saved',
     credentialsSaveFailed: 'Could not save configuration',
     providerSection: 'Sync provider',
+    builtinProviderDescriptions: {
+      webdav: 'Nextcloud, Jianguoyun, NAS, Alist / OpenList',
+      s3: 'AWS S3, Cloudflare R2, MinIO, OSS, COS',
+    },
     pluginProviderHint: 'Install sync plugins to add custom cloud drives or self-hosted backends.',
     webdavConfig: 'WebDAV configuration',
     webdavUrl: 'Server URL',
