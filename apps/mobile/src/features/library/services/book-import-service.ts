@@ -78,7 +78,7 @@ export class BookImportService {
   }
 
   async ensureMetadata(book: LibraryBookRecord): Promise<LibraryBookRecord> {
-    if (book.metadataVersion >= CURRENT_BOOK_METADATA_VERSION) {
+    if (book.localState === 'cloud' || !book.fileUri || book.metadataVersion >= CURRENT_BOOK_METADATA_VERSION) {
       return book;
     }
 

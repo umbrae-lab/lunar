@@ -259,6 +259,26 @@ describe('plugin manifest', () => {
     });
     expect(result).toEqual({ ok: false, issues: ['contributes.downloads.1.id: duplicate download id'] });
   });
+
+  it('declares syncProviders, which need the sync.provider permission and unique ids', () => {
+    const syncProviders = [{ id: 'custom-drive', title: 'Custom Drive', icon: 'cloud' as const }];
+    expect(parsePluginManifest({ ...valid, contributes: { ...valid.contributes, syncProviders } })).toEqual({
+      ok: false,
+      issues: ['contributes.syncProviders: sync providers need the "sync.provider" permission'],
+    });
+    const okResult = parsePluginManifest({
+      ...valid,
+      permissions: [...valid.permissions, { name: 'sync.provider', reason: 'Provide cloud storage' }],
+      contributes: { ...valid.contributes, syncProviders },
+    });
+    expect(okResult.ok).toBe(true);
+    const dupResult = parsePluginManifest({
+      ...valid,
+      permissions: [...valid.permissions, { name: 'sync.provider', reason: 'Provide cloud storage' }],
+      contributes: { ...valid.contributes, syncProviders: [...syncProviders, ...syncProviders] },
+    });
+    expect(dupResult).toEqual({ ok: false, issues: ['contributes.syncProviders.1.id: duplicate sync provider id'] });
+  });
 });
 
 describe('version ranges', () => {

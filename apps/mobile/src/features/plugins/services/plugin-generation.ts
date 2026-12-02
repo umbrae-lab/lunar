@@ -8,6 +8,7 @@ import type {
   PluginDefinition,
   ReaderEventName,
   ReaderInterceptors,
+  SyncStorageDriver,
 } from '@umbrae-labs/lunar-plugin-sdk';
 import { LunarPluginError } from '../domain/plugin-error';
 
@@ -29,6 +30,8 @@ export class PluginGeneration {
   readonly components = new Map<string, ComponentType<never>>();
   /** Keyed by the manifest download id. */
   readonly downloadHandlers = new Map<string, DownloadHandler>();
+  /** Keyed by the manifest sync provider id. */
+  readonly syncProviders = new Map<string, SyncStorageDriver>();
   /** What the plugin set for its `reader.floating` entries, keyed by entry id. */
   readonly floating = new Map<string, FloatingActionState>();
   readonly readerListeners = new Map<ReaderEventName, Set<(payload: unknown) => void>>();
@@ -78,6 +81,7 @@ export class PluginGeneration {
     this.commands.clear();
     this.components.clear();
     this.downloadHandlers.clear();
+    this.syncProviders.clear();
     this.floating.clear();
     this.readerListeners.clear();
     this.interceptors.selectionMenu.clear();

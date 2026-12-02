@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { type LanguagePreference, useTranslation } from '@/i18n';
 import { useMarkInitialContentReady } from '@/hooks/use-mark-initial-content-ready';
-import { type ApplicationThemeMode, useApplicationSettingsStore } from '@/stores';
+import { type ApplicationThemeMode, useApplicationSettingsStore, useSyncStore } from '@/stores';
 import { LanguageSelectionSheet } from '../components/language-selection-sheet';
 import { SettingRow } from '../components/setting-row';
 import { SettingSection } from '../components/setting-section';
@@ -20,6 +20,7 @@ export function SettingsScreen() {
   const setThemeMode = useApplicationSettingsStore((state) => state.setThemeMode);
   const language = useApplicationSettingsStore((state) => state.language);
   const setLanguage = useApplicationSettingsStore((state) => state.setLanguage);
+  const syncEnabled = useSyncStore((state) => state.enabled);
   const [isLanguageSelectionOpen, setIsLanguageSelectionOpen] = useState(false);
   const [isThemeSelectionOpen, setIsThemeSelectionOpen] = useState(false);
 
@@ -69,6 +70,12 @@ export function SettingsScreen() {
                   variant="action"
                   title={t('settings.readingSettings')}
                   onPress={() => router.push('/settings/reading')}
+                />
+                <SettingRow
+                  variant="action"
+                  title={t('settings.cloudSync')}
+                  value={syncEnabled ? t('sync.enabledLabel') : t('sync.disabledLabel')}
+                  onPress={() => router.push('/settings/sync' as Href)}
                 />
                 <SettingRow
                   variant="action"

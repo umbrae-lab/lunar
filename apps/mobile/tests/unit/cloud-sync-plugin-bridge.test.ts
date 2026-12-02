@@ -1,0 +1,106 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import { SyncProviderRegistry } from '../../src/features/sync/services/sync-provider-registry';
+import { createTestHost, flush, manifest, plugin } from './plugin-test-support';
+
+describe('plugin sync provider bridge', () => {
+  it('lists declared sync providers, lazily activates the plugin on resolve, and invalidates after disable', async () => {
+    const code = `
+      const { definePlugin } = require('@umbrae-labs/lunar-plugin-sdk');
+      const store = new Map();
+      module.exports = definePlugin({
+        activate(ctx) {
+          ctx.subscriptions.push(
+            ctx.sync.registerProvider('custom-cloud', {
+              async testConnection() { return { ok: true, message: 'pong' }; },
+              async stat(path) {
+                const value = store.get(path);
+                return value ? { path, size: value.byteLength } : undefined;
+              },
+              async list() {
+                return [...store.entries()].map(([path, value]) => ({ path, size: value.byteLength }));
+              },
+              async get(path) { return store.get(path); },
+              async put(path, data) { store.set(path, new Uint8Array(data)); return { etag: 'e1' }; },
+              async delete(path) { store.delete(path); },
+            }),
+          );
+        },
+      });
+    `;
+
+    const installed = plugin(code, {
+      manifest: manifest({
+        id: 'org.example.custom-sync',
+        permissions: [{ name: 'sync.provider', reason: 'Provide custom cloud storage' }],
+        contributes: {
+          syncProviders: [
+            {
+              id: 'custom-cloud',
+              title: 'My Custom Cloud',
+              description: 'Custom sync storage plugin',
+              icon: 'cloud',
+            },
+          ],
+        },
+      }),
+    });
+
+    const { host } = createTestHost();
+    host.setPlugins([{ plugin: installed, enabled: true }]);
+
+    const listed = host.listSyncProviders();
+    expect(listed).toEqual([
+      {
+        id: 'plugin:org.example.custom-sync:custom-cloud',
+        pluginId: 'org.example.custom-sync',
+        localProviderId: 'custom-cloud',
+        title: 'My Custom Cloud',
+        description: 'Custom sync storage plugin',
+        icon: 'cloud',
+      },
+    ]);
+
+    const driver = await host.resolveSyncProvider('org.example.custom-sync', 'custom-cloud');
+    expect(await driver.testConnection()).toEqual({ ok: true, message: 'pong' });
+    const putResult = await driver.put('meta.json', new Uint8Array([1, 2, 3]));
+    expect(putResult).toEqual({ etag: 'e1' });
+    expect(await driver.get('meta.json')).toEqual(new Uint8Array([1, 2, 3]));
+
+    // Disabling the plugin removes it from listed providers and ends its active driver generation.
+    host.setPlugins([{ plugin: installed, enabled: false }]);
+    await flush();
+    expect(host.listSyncProviders()).toEqual([]);
+    expect(() => driver.testConnection()).toThrow(/stopped/);
+  });
+
+  it('keeps SyncProviderRegistry snapshots referentially stable when replaceAll receives unchanged entries', () => {
+    const registry = new SyncProviderRegistry();
+    const listener = vi.fn();
+    registry.subscribe(listener);
+
+    const first = registry.list();
+    expect(registry.list()).toBe(first);
+
+    registry.replaceAll([]);
+    expect(listener).not.toHaveBeenCalled();
+    expect(registry.list()).toBe(first);
+
+    const registration = {
+      id: 'plugin:org.example.custom-sync:custom-cloud',
+      pluginId: 'org.example.custom-sync',
+      localProviderId: 'custom-cloud',
+      title: 'Custom Cloud',
+      resolveDriver: async () => {
+        throw new Error('unused');
+      },
+    };
+    registry.replaceAll([registration]);
+    const second = registry.list();
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    registry.replaceAll([{ ...registration }]);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(registry.list()).toBe(second);
+  });
+});

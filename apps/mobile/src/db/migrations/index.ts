@@ -200,4 +200,87 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
       'CREATE INDEX IF NOT EXISTS plugin_downloads_plugin_id_index ON plugin_downloads(plugin_id)',
     ],
   },
+  {
+    version: 14,
+    name: 'cloud_sync',
+    statements: [
+      // Track whether a book's EPUB is stored locally or only synced as cloud metadata.
+      "ALTER TABLE books ADD COLUMN local_state TEXT NOT NULL DEFAULT 'local'",
+      'ALTER TABLE books ADD COLUMN remote_archive_sha256 TEXT',
+      'ALTER TABLE books ADD COLUMN remote_storage_format TEXT',
+      'ALTER TABLE bookmarks ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0',
+      'UPDATE bookmarks SET updated_at = created_at WHERE updated_at = 0',
+      'ALTER TABLE reader_highlights ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0',
+      'UPDATE reader_highlights SET updated_at = created_at WHERE updated_at = 0',
+      `CREATE TABLE IF NOT EXISTS sync_tombstones (
+        entity_type TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        book_id TEXT NOT NULL DEFAULT '',
+        deleted_at INTEGER NOT NULL,
+        PRIMARY KEY (entity_type, entity_id)
+      )`,
+      'CREATE INDEX IF NOT EXISTS sync_tombstones_book_id_index ON sync_tombstones(entity_type, book_id)',
+      `CREATE TABLE IF NOT EXISTS sync_state (
+        key TEXT PRIMARY KEY NOT NULL,
+        value_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      )`,
+      `CREATE TRIGGER IF NOT EXISTS sync_books_after_insert
+        AFTER INSERT ON books
+        BEGIN
+          DELETE FROM sync_tombstones WHERE entity_type = 'book' AND entity_id = NEW.id;
+        END`,
+      `CREATE TRIGGER IF NOT EXISTS sync_books_after_delete
+        AFTER DELETE ON books
+        BEGIN
+          INSERT INTO sync_tombstones (entity_type, entity_id, book_id, deleted_at)
+          VALUES ('book', OLD.id, OLD.id, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+          ON CONFLICT(entity_type, entity_id) DO UPDATE SET deleted_at = excluded.deleted_at;
+        END`,
+      `CREATE TRIGGER IF NOT EXISTS sync_bookmarks_after_insert
+        AFTER INSERT ON bookmarks
+        BEGIN
+          DELETE FROM sync_tombstones WHERE entity_type = 'bookmark' AND entity_id = NEW.id;
+          UPDATE bookmarks
+          SET updated_at = CASE WHEN NEW.updated_at > 0 THEN NEW.updated_at ELSE NEW.created_at END
+          WHERE id = NEW.id AND updated_at = 0;
+        END`,
+      `CREATE TRIGGER IF NOT EXISTS sync_bookmarks_after_delete
+        AFTER DELETE ON bookmarks
+        WHEN EXISTS (SELECT 1 FROM books WHERE id = OLD.book_id)
+        BEGIN
+          INSERT INTO sync_tombstones (entity_type, entity_id, book_id, deleted_at)
+          VALUES ('bookmark', OLD.id, OLD.book_id, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+          ON CONFLICT(entity_type, entity_id) DO UPDATE SET
+            book_id = excluded.book_id,
+            deleted_at = excluded.deleted_at;
+        END`,
+      `CREATE TRIGGER IF NOT EXISTS sync_highlights_after_insert
+        AFTER INSERT ON reader_highlights
+        BEGIN
+          DELETE FROM sync_tombstones WHERE entity_type = 'highlight' AND entity_id = NEW.id;
+          UPDATE reader_highlights
+          SET updated_at = CASE WHEN NEW.updated_at > 0 THEN NEW.updated_at ELSE NEW.created_at END
+          WHERE id = NEW.id AND updated_at = 0;
+        END`,
+      `CREATE TRIGGER IF NOT EXISTS sync_highlights_after_update
+        AFTER UPDATE OF text, color, style, notes_json ON reader_highlights
+        WHEN NEW.updated_at = OLD.updated_at
+        BEGIN
+          UPDATE reader_highlights
+          SET updated_at = MAX(OLD.updated_at + 1, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+          WHERE id = NEW.id;
+        END`,
+      `CREATE TRIGGER IF NOT EXISTS sync_highlights_after_delete
+        AFTER DELETE ON reader_highlights
+        WHEN EXISTS (SELECT 1 FROM books WHERE id = OLD.book_id)
+        BEGIN
+          INSERT INTO sync_tombstones (entity_type, entity_id, book_id, deleted_at)
+          VALUES ('highlight', OLD.id, OLD.book_id, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+          ON CONFLICT(entity_type, entity_id) DO UPDATE SET
+            book_id = excluded.book_id,
+            deleted_at = excluded.deleted_at;
+        END`,
+    ],
+  },
 ];

@@ -6,9 +6,14 @@ import type {
   HostInfo,
   ImportedLibraryBook,
   JsonValue,
+  SyncStorageDriver,
   ToastTone,
 } from '@umbrae-labs/lunar-plugin-sdk';
-import { localizeManifestText, type PluginActivationEvent } from '@umbrae-labs/lunar-plugin-sdk/manifest';
+import {
+  localizeManifestText,
+  type PluginActivationEvent,
+  type PluginSyncProviderContribution,
+} from '@umbrae-labs/lunar-plugin-sdk/manifest';
 
 import type {
   InstalledPlugin,
@@ -632,6 +637,78 @@ export class PluginHost {
 
   emitStorageChange(pluginId: string, key: string): void {
     for (const listener of [...(this.storageListeners.get(`${pluginId}\u0000${key}`) ?? [])]) listener();
+  }
+
+  /** Returns all sync providers declared by currently enabled plugins. */
+  listSyncProviders(): readonly {
+    readonly id: string;
+    readonly pluginId: string;
+    readonly localProviderId: string;
+    readonly title: string;
+    readonly description?: string;
+    readonly icon?: PluginSyncProviderContribution['icon'];
+  }[] {
+    const result: {
+      readonly id: string;
+      readonly pluginId: string;
+      readonly localProviderId: string;
+      readonly title: string;
+      readonly description?: string;
+      readonly icon?: PluginSyncProviderContribution['icon'];
+    }[] = [];
+    for (const entry of this.orderedEntries()) {
+      if (!entry.enabled) continue;
+      const pluginId = entry.plugin.id;
+      for (const item of entry.plugin.manifest.contributes.syncProviders) {
+        result.push({
+          id: `plugin:${pluginId}:${item.id}`,
+          pluginId,
+          localProviderId: item.id,
+          title: this.localize(pluginId, item.title),
+          description: item.description ? this.localize(pluginId, item.description) : undefined,
+          icon: item.icon,
+        });
+      }
+    }
+    return result;
+  }
+
+  /** Lazily activates the owning plugin and returns its registered sync storage driver. */
+  async resolveSyncProvider(pluginId: string, providerId: string): Promise<SyncStorageDriver> {
+    if (!(await this.ensureActive(pluginId))) {
+      throw new LunarPluginError('CAPABILITY_UNAVAILABLE', 'The sync provider plugin could not start');
+    }
+    const generation = this.entries.get(pluginId)?.generation;
+    const driver = generation?.syncProviders.get(providerId);
+    if (!generation || !driver) {
+      throw new LunarPluginError('CAPABILITY_UNAVAILABLE', `No sync storage driver is registered for "${providerId}"`);
+    }
+    return {
+      testConnection(signal) {
+        generation.assertLive();
+        return driver.testConnection(signal);
+      },
+      stat(path, signal) {
+        generation.assertLive();
+        return driver.stat(path, signal);
+      },
+      list(prefix, signal) {
+        generation.assertLive();
+        return driver.list(prefix, signal);
+      },
+      get(path, options) {
+        generation.assertLive();
+        return driver.get(path, options);
+      },
+      put(path, data, options) {
+        generation.assertLive();
+        return driver.put(path, data, options);
+      },
+      delete(path, signal) {
+        generation.assertLive();
+        return driver.delete(path, signal);
+      },
+    };
   }
 
   /** Throws when the plugin's manifest does not declare the permission. */

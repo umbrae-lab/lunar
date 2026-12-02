@@ -16,6 +16,8 @@ import type {
   SettingsAPI,
   SlotProps,
   StorageAPI,
+  SyncAPI,
+  SyncStorageDriver,
 } from '@umbrae-labs/lunar-plugin-sdk';
 import {
   hasNetworkAccess,
@@ -56,13 +58,14 @@ export const HOST_CAPABILITIES: Readonly<Record<string, number>> = Object.freeze
   'reader.chrome': 1,
   settings: 1,
   storage: 1,
-  network: 3,
+  network: 4,
   'network.stream': 1,
   credentials: 1,
   clipboard: 1,
   'library.import': 1,
   'library.buildEpub': 1,
   downloads: 1,
+  'sync.provider': 1,
   'ui.markdown': 1,
 });
 
@@ -282,6 +285,8 @@ export function createPluginContext(host: PluginHost, entry: PluginEntry, genera
     },
 
     downloads: createPluginDownloads(host, entry, generation, live, track, trackListener),
+
+    sync: createPluginSync(host, entry, generation, live, track),
 
     network: {
       async request(request) {
@@ -745,6 +750,44 @@ export function validateSetting(definition: PluginSettingContribution, value: Js
       if (typeof value !== 'string' || !definition.options.some((option) => option.value === value)) throw invalid();
       return value;
   }
+}
+
+function createPluginSync(
+  host: PluginHost,
+  entry: PluginEntry,
+  generation: PluginGeneration,
+  live: () => void,
+  track: (cleanup: () => void) => Disposable,
+): SyncAPI {
+  const manifest = entry.plugin.manifest;
+  const requiredMethods = ['testConnection', 'stat', 'list', 'get', 'put', 'delete'] as const;
+  return {
+    registerProvider(id, driver) {
+      live();
+      if (!hasPermission(manifest, 'sync.provider')) {
+        throw new LunarPluginError('PERMISSION_DENIED', 'The sync.provider permission is required');
+      }
+      if (!manifest.contributes.syncProviders.some((item) => item.id === id)) {
+        throw new LunarPluginError('INVALID_ARGUMENT', `Sync provider "${id}" is not declared in the manifest`);
+      }
+      if (typeof driver !== 'object' || driver === null) {
+        throw new LunarPluginError('INVALID_ARGUMENT', 'Sync driver must be an object');
+      }
+      for (const method of requiredMethods) {
+        if (typeof (driver as unknown as Record<string, unknown>)[method] !== 'function') {
+          throw new LunarPluginError('INVALID_ARGUMENT', `Sync driver is missing "${method}"`);
+        }
+      }
+      if (generation.syncProviders.has(id)) {
+        throw new LunarPluginError('INVALID_ARGUMENT', `Sync provider "${id}" is already registered`);
+      }
+      generation.syncProviders.set(id, driver as SyncStorageDriver);
+      host.notify();
+      return track(() => {
+        generation.syncProviders.delete(id);
+      });
+    },
+  };
 }
 
 function formatLog(message: string, details: readonly unknown[]): string {

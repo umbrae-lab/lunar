@@ -26,6 +26,7 @@ export const PLUGIN_PERMISSIONS = [
   'reader.navigate',
   'reader.decorations',
   'library.import',
+  'sync.provider',
   /** HTTPS requests and images from any public host through `ctx.network` and `Image`. */
   'network',
 ] as const;
@@ -39,6 +40,7 @@ export const ICON_NAMES = [
   'book',
   'bookmark',
   'chart',
+  'cloud',
   'edit',
   'extension',
   'headphones',
@@ -149,6 +151,16 @@ const floatingAction = z.strictObject({
  */
 const download = z.strictObject({ id: localId, title: text });
 /**
+ * A cloud sync storage provider backed by plugin code and orchestrated by Lunar's sync engine.
+ * The driver is registered with `ctx.sync.registerProvider(id, driver)`.
+ */
+const syncProvider = z.strictObject({
+  id: localId,
+  title: text,
+  description: z.string().max(300).optional(),
+  icon: iconSpec.optional(),
+});
+/**
  * A service key the user enters in Lunar. Plugin code never reads the key: a request names the
  * credential and the host adds `header: prefix + key` when the URL lies under the address the
  * user confirmed. `baseUrl` is the address suggested to the user.
@@ -251,12 +263,13 @@ export const pluginManifestSchema = z
         settings: z.array(setting).max(64).default([]),
         credentials: z.array(credential).max(8).default([]),
         downloads: z.array(download).max(8).default([]),
+        syncProviders: z.array(syncProvider).max(4).default([]),
       })
       .prefault({}),
   })
   .superRefine((manifest, context) => {
     const issue = (path: (string | number)[], message: string) => context.addIssue({ code: 'custom', path, message });
-    const { commands, slots, settings, credentials, downloads } = manifest.contributes;
+    const { commands, slots, settings, credentials, downloads, syncProviders } = manifest.contributes;
     const commandIds = new Set<string>();
     commands.forEach((item, index) => {
       if (commandIds.has(item.id)) issue(['contributes', 'commands', index, 'id'], 'duplicate command id');
@@ -329,6 +342,16 @@ export const pluginManifestSchema = z
     if (downloads.length > 0 && !permissions.has('library.import')) {
       issue(['contributes', 'downloads'], 'downloads need the "library.import" permission');
     }
+    const syncProviderIds = new Set<string>();
+    syncProviders.forEach((item, index) => {
+      if (syncProviderIds.has(item.id)) {
+        issue(['contributes', 'syncProviders', index, 'id'], 'duplicate sync provider id');
+      }
+      syncProviderIds.add(item.id);
+    });
+    if (syncProviders.length > 0 && !permissions.has('sync.provider')) {
+      issue(['contributes', 'syncProviders'], 'sync providers need the "sync.provider" permission');
+    }
     if (!parseVersionRange(manifest.sdk)) issue(['sdk'], 'must be a version range such as ^0.1.0');
   });
 
@@ -344,6 +367,7 @@ export type PluginTabContribution = PluginManifest['contributes']['slots']['app.
 export type PluginOverlayContribution = PluginManifest['contributes']['slots']['reader.overlay'][number];
 export type PluginFloatingContribution = PluginManifest['contributes']['slots']['reader.floating'][number];
 export type PluginDownloadContribution = PluginManifest['contributes']['downloads'][number];
+export type PluginSyncProviderContribution = PluginManifest['contributes']['syncProviders'][number];
 
 export type ManifestParseResult =
   { readonly ok: true; readonly manifest: PluginManifest } | { readonly ok: false; readonly issues: readonly string[] };

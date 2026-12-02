@@ -21,6 +21,7 @@ export type {
   PluginIcon,
   PluginManifest,
   PluginSlot,
+  PluginSyncProviderContribution,
 } from './manifest.js';
 
 // Lunar supplies this module's runtime when it executes a plugin; plugin

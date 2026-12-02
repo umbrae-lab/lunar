@@ -1,5 +1,7 @@
 import { Image as ExpoImage } from 'expo-image';
+import { useThemeColor } from 'heroui-native/hooks';
 import { PressableFeedback } from 'heroui-native/pressable-feedback';
+import { Spinner } from 'heroui-native/spinner';
 import { memo, useCallback, useMemo, useRef } from 'react';
 import { Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -19,6 +21,7 @@ export type LibraryBook = {
   addedAt: number;
   lastOpenedAt?: number;
   readingProgress?: number;
+  localState?: 'local' | 'cloud';
   cover: {
     imageUri?: string;
     mark: string;
@@ -29,6 +32,7 @@ type BookCardProps = {
   book: LibraryBook;
   isSelected?: boolean;
   isSelectionMode?: boolean;
+  downloadProgress?: number;
   onPress?: (book: LibraryBook) => void;
   onSelectionGestureFinish?: () => void;
   onSelectionGestureMove?: (absoluteX: number, absoluteY: number) => void;
@@ -71,6 +75,7 @@ export const BookCard = memo(function BookCard({
   book,
   isSelected = false,
   isSelectionMode = false,
+  downloadProgress,
   onPress,
   onSelectionGestureFinish,
   onSelectionGestureMove,
@@ -78,6 +83,7 @@ export const BookCard = memo(function BookCard({
 }: BookCardProps) {
   const { t } = useTranslation();
   const theme = useTheme();
+  const background = useThemeColor('background');
   const selectedIconColor = useCSSVariable('--color-brand-50') as string;
   const selectionActivatedRef = useRef(false);
   const feedbackScale = useSharedValue(1);
@@ -150,6 +156,23 @@ export const BookCard = memo(function BookCard({
             shadowRadius: 10,
           }}>
           <BookCoverArtwork imageUri={book.cover.imageUri} mark={book.cover.mark} />
+          {book.localState === 'cloud' && downloadProgress === undefined ? (
+            <View
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              pointerEvents="none"
+              className="absolute top-1.5 right-1.5 size-6 items-center justify-center rounded-full bg-foreground/55">
+              <Icon name="cloudDownload" size={14} color={background} strokeWidth={2} />
+            </View>
+          ) : null}
+          {downloadProgress !== undefined ? (
+            <View
+              pointerEvents="none"
+              className="absolute inset-0 items-center justify-center gap-1 rounded bg-foreground/55">
+              <Spinner size="sm" color={background} />
+              <Text className="text-[11px] font-semibold text-background">{Math.round(downloadProgress * 100)}%</Text>
+            </View>
+          ) : null}
           <View className="absolute right-1.5 bottom-1.5 rounded-lg bg-foreground/45 px-[5px] py-0.5">
             <Text className="text-[9px] font-semibold leading-3 text-background">
               {Math.round((book.readingProgress ?? 0) * 100)}%

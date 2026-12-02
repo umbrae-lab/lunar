@@ -1,3 +1,6 @@
+export type BookLocalState = 'local' | 'cloud';
+export type BookRemoteStorageFormat = 'epub' | 'rito-shards';
+
 export interface LibraryBookRecord {
   readonly id: string;
   readonly title: string;
@@ -16,4 +19,8 @@ export interface LibraryBookRecord {
   readonly lastOpenedAt?: number;
   readonly updatedAt: number;
   readonly readingProgress?: number;
+  /** `'local'` when the EPUB is downloaded on this device; `'cloud'` when only synced metadata is present. */
+  readonly localState?: BookLocalState;
+  readonly remoteArchiveSha256?: string;
+  readonly remoteStorageFormat?: BookRemoteStorageFormat;
 }

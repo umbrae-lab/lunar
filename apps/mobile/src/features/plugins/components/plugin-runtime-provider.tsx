@@ -6,6 +6,8 @@ import type { ConfirmOptions } from '@umbrae-labs/lunar-plugin-sdk';
 import { ConfirmModal } from '@/components/ui/confirm-modal';
 import { useTranslation } from '@/i18n';
 import { ReaderExtensionProvider } from '@/features/reader';
+import { syncProviderRegistry } from '@/features/sync';
+import { pluginIconSource } from '../domain/plugin-icons';
 import { getPluginRuntime, type PluginRuntime } from '../runtime/plugin-runtime';
 import { PluginCredentialSheet, type PluginCredentialTarget } from './plugin-credential-sheet';
 import { createPluginReaderExtensions } from './plugin-reader-extensions';
@@ -66,6 +68,27 @@ export function PluginRuntimeProvider({ children }: PropsWithChildren) {
       }),
     [router, runtime, toast],
   );
+
+  useEffect(() => {
+    const syncProviders = () => {
+      const contributed = runtime.host.listSyncProviders().map((item) => ({
+        id: item.id,
+        pluginId: item.pluginId,
+        localProviderId: item.localProviderId,
+        title: item.title,
+        description: item.description,
+        icon: item.icon ? pluginIconSource(item.icon) : ('cloud' as const),
+        resolveDriver: () => runtime.host.resolveSyncProvider(item.pluginId, item.localProviderId),
+      }));
+      syncProviderRegistry.replaceAll(contributed);
+    };
+    syncProviders();
+    const unsubscribe = runtime.host.subscribe(syncProviders);
+    return () => {
+      unsubscribe();
+      syncProviderRegistry.replaceAll([]);
+    };
+  }, [runtime]);
 
   useEffect(() => {
     let active = true;

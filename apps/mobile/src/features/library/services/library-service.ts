@@ -74,6 +74,9 @@ export async function removeLibraryBooks(bookIds: readonly string[]): Promise<Re
   const files = new ExpoBookFileService();
   const fileCleanupFailedIds: string[] = [];
   for (const record of records) {
+    if (record.localState === 'cloud' || !record.fileUri) {
+      continue;
+    }
     try {
       await files.removeBook({
         bookId: record.id,

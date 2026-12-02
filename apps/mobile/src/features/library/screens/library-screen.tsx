@@ -31,6 +31,7 @@ import {
   resolveLibraryGridEdgeScroll,
 } from '@/features/library/components/library-grid-selection';
 import { sortLibraryBooks } from '@/features/library/domain/library-sort';
+import { getSyncRuntime } from '@/features/sync';
 import { Spacing } from '@/hooks/use-theme';
 import { useMarkInitialContentReady } from '@/hooks/use-mark-initial-content-ready';
 import { i18n, useTranslation } from '@/i18n';
@@ -67,6 +68,7 @@ export default function LibraryScreen() {
   const setSortField = useLibraryStore((state) => state.setSortField);
   const setSortDirection = useLibraryStore((state) => state.setSortDirection);
   const [importingBooks, setImportingBooks] = useState<readonly ImportingBook[]>([]);
+  const [cloudDownloads, setCloudDownloads] = useState<Readonly<Record<string, number>>>({});
   const [isLoadingLibrary, setIsLoadingLibrary] = useState(true);
   const [isImporting, setIsImporting] = useState(false);
   const [isSelectionMode, setIsSelectionMode] = useState(false);
@@ -98,6 +100,18 @@ export default function LibraryScreen() {
   useEffect(() => {
     selectedBookIdsRef.current = selectedBookIds;
   }, [selectedBookIds]);
+
+  const reloadLibrary = useCallback(async () => {
+    const records = await listLibraryBooks();
+    setLibraryBooks(records.map((record) => toLibraryBook(record, t)));
+  }, [t]);
+
+  useEffect(() => {
+    const runtime = getSyncRuntime();
+    return runtime.onLibraryChanged(() => {
+      void reloadLibrary().catch(() => undefined);
+    });
+  }, [reloadLibrary]);
 
   useFocusEffect(
     useCallback(() => {
@@ -276,9 +290,36 @@ export default function LibraryScreen() {
         toggleBookSelection(book.id);
         return;
       }
+      if (book.localState === 'cloud') {
+        if (cloudDownloads[book.id] !== undefined) return;
+        setCloudDownloads((current) => ({ ...current, [book.id]: 0 }));
+        void getSyncRuntime()
+          .downloadCloudBook(book.id, (progress) => {
+            setCloudDownloads((current) => ({ ...current, [book.id]: progress }));
+          })
+          .then(async () => {
+            await reloadLibrary();
+            router.push(`/reader/${encodeURIComponent(book.id)}` as Href);
+          })
+          .catch((error: unknown) => {
+            toast.show({
+              variant: 'danger',
+              label: t('library.cloudBookDownloadFailed'),
+              description: getErrorMessage(error),
+            });
+          })
+          .finally(() => {
+            setCloudDownloads((current) => {
+              const next = { ...current };
+              delete next[book.id];
+              return next;
+            });
+          });
+        return;
+      }
       router.push(`/reader/${encodeURIComponent(book.id)}` as Href);
     },
-    [isSelectionMode, router, toggleBookSelection],
+    [cloudDownloads, isSelectionMode, reloadLibrary, router, t, toast, toggleBookSelection],
   );
 
   const continueSlidingSelectionAtPoint = useCallback(
@@ -632,7 +673,7 @@ export default function LibraryScreen() {
             <FlatList
               ref={libraryListRef}
               data={items}
-              extraData={selectedBookIds}
+              extraData={{ selectedBookIds, cloudDownloads }}
               keyExtractor={(item) => item.book.id}
               numColumns={LIBRARY_COLUMN_COUNT}
               keyboardShouldPersistTaps="handled"
@@ -661,6 +702,7 @@ export default function LibraryScreen() {
                 ) : (
                   <BookCard
                     book={item.book}
+                    downloadProgress={cloudDownloads[item.book.id]}
                     isSelected={selectedBookIds.has(item.book.id)}
                     isSelectionMode={isSelectionMode}
                     onPress={handleBookPress}
@@ -766,6 +808,7 @@ function toLibraryBook(
     addedAt: record.addedAt,
     lastOpenedAt: record.lastOpenedAt,
     readingProgress: record.readingProgress ?? 0,
+    localState: record.localState ?? 'local',
     cover: {
       imageUri: record.coverUri,
       mark: Array.from(record.title.trim())[0] ?? t('library.fallbackBookMark'),

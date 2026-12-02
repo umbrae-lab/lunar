@@ -1,6 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import type { LibraryBookRecord } from '../domain/library-book';
+import type { BookLocalState, BookRemoteStorageFormat, LibraryBookRecord } from '../domain/library-book';
 import type { BookRepository } from './book-repository';
 
 interface BookRow {
@@ -21,6 +21,9 @@ interface BookRow {
   readonly last_opened_at: number | null;
   readonly updated_at: number;
   readonly reading_progress?: number | null;
+  readonly local_state?: string | null;
+  readonly remote_archive_sha256?: string | null;
+  readonly remote_storage_format?: string | null;
 }
 
 export class SQLiteBookRepository implements BookRepository {
@@ -31,8 +34,8 @@ export class SQLiteBookRepository implements BookRepository {
       `INSERT INTO books (
         id, title, author, language, epub_identifier, publisher, description,
         file_uri, file_name, file_size, sha256, cover_uri, metadata_version, added_at,
-        last_opened_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        last_opened_at, updated_at, local_state, remote_archive_sha256, remote_storage_format
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(sha256) DO UPDATE SET
         title = excluded.title,
         author = excluded.author,
@@ -45,7 +48,10 @@ export class SQLiteBookRepository implements BookRepository {
         file_size = excluded.file_size,
         cover_uri = excluded.cover_uri,
         metadata_version = excluded.metadata_version,
-        updated_at = excluded.updated_at`,
+        updated_at = excluded.updated_at,
+        local_state = excluded.local_state,
+        remote_archive_sha256 = COALESCE(excluded.remote_archive_sha256, books.remote_archive_sha256),
+        remote_storage_format = COALESCE(excluded.remote_storage_format, books.remote_storage_format)`,
       book.id,
       book.title,
       book.author ?? null,
@@ -62,6 +68,9 @@ export class SQLiteBookRepository implements BookRepository {
       book.addedAt,
       book.lastOpenedAt ?? null,
       book.updatedAt,
+      book.localState ?? 'local',
+      book.remoteArchiveSha256 ?? null,
+      book.remoteStorageFormat ?? null,
     );
   }
 
@@ -109,7 +118,18 @@ function fromBookRow(row: BookRow): LibraryBookRecord {
     lastOpenedAt: row.last_opened_at ?? undefined,
     updatedAt: row.updated_at,
     readingProgress: clampProgression(row.reading_progress ?? 0),
+    localState: parseLocalState(row.local_state),
+    remoteArchiveSha256: row.remote_archive_sha256 ?? undefined,
+    remoteStorageFormat: parseStorageFormat(row.remote_storage_format),
   };
+}
+
+function parseLocalState(value: string | null | undefined): BookLocalState {
+  return value === 'cloud' ? 'cloud' : 'local';
+}
+
+function parseStorageFormat(value: string | null | undefined): BookRemoteStorageFormat | undefined {
+  return value === 'epub' || value === 'rito-shards' ? value : undefined;
 }
 
 function clampProgression(value: number): number {

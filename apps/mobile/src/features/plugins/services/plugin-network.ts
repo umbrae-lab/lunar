@@ -62,11 +62,26 @@ export function createPluginNetwork(fetchImpl: FetchLike, streamingFetch: FetchL
   ): Promise<T> {
     const url = assertRequestAllowed(request);
     const method = request.method ?? 'GET';
-    if (!['GET', 'POST', 'PUT', 'DELETE'].includes(method)) {
+    if (!['GET', 'POST', 'PUT', 'DELETE', 'HEAD', 'PATCH', 'PROPFIND', 'MKCOL'].includes(method)) {
       throw new LunarPluginError('INVALID_ARGUMENT', `Method ${String(method)} is not supported`);
     }
-    if (request.body !== undefined && request.body.length > NETWORK_LIMITS.requestBodyCharacters) {
-      throw new LunarPluginError('QUOTA_EXCEEDED', 'The request body is too large');
+    let body: BodyInit | undefined;
+    if (request.body !== undefined) {
+      if (typeof request.body === 'string') {
+        if (request.body.length > NETWORK_LIMITS.requestBodyCharacters) {
+          throw new LunarPluginError('QUOTA_EXCEEDED', 'The request body is too large');
+        }
+        body = request.body;
+      } else if (request.body instanceof Uint8Array) {
+        if (request.body.byteLength > NETWORK_LIMITS.downloadBytes) {
+          throw new LunarPluginError('QUOTA_EXCEEDED', 'The request body is too large');
+        }
+        const copy = new Uint8Array(request.body.byteLength);
+        copy.set(request.body);
+        body = copy.buffer;
+      } else {
+        throw new LunarPluginError('INVALID_ARGUMENT', 'The request body must be a string or Uint8Array');
+      }
     }
     const { hostHeaders } = options;
     const reserved = new Set(Object.keys(hostHeaders ?? {}).map((name) => name.toLowerCase()));
@@ -95,7 +110,7 @@ export function createPluginNetwork(fetchImpl: FetchLike, streamingFetch: FetchL
       const response = await (options.streaming || hostHeaders ? streamingFetch : fetchImpl)(url.href, {
         method,
         headers,
-        body: request.body,
+        body,
         signal: controller.signal,
         credentials: 'omit',
         // A credential goes only to the address the user confirmed, not to wherever that redirects.

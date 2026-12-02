@@ -63,6 +63,8 @@ export interface PluginContext {
   readonly library: LibraryAPI;
   /** Requires the `downloads` capability and a `downloads` entry in the manifest. */
   readonly downloads: DownloadsAPI;
+  /** Requires the `sync.provider` capability and a `syncProviders` entry in the manifest. */
+  readonly sync: SyncAPI;
   readonly network: NetworkAPI;
   /** Requires the `credentials` capability. */
   readonly credentials: CredentialsAPI;
@@ -335,11 +337,13 @@ export interface StorageAPI {
 
 // Network and host services
 
+export type NetworkMethod = 'GET' | 'POST' | 'PUT' | 'DELETE' | 'HEAD' | 'PATCH' | 'PROPFIND' | 'MKCOL';
+
 export interface NetworkRequest {
   readonly url: string;
-  readonly method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  readonly method?: NetworkMethod;
   readonly headers?: Readonly<Record<string, string>>;
-  readonly body?: string;
+  readonly body?: string | Uint8Array;
   /** Binary mode avoids decoding the response into a second, text-sized allocation. */
   readonly responseType?: 'text' | 'bytes';
   readonly timeoutMs?: number;
@@ -580,6 +584,50 @@ export interface DownloadsAPI {
   /** Stops the download and forgets it with its files. Imported books stay in the library. */
   remove(id: string): Promise<void>;
   onChange(listener: () => void): Disposable;
+}
+
+// Cloud sync storage providers
+
+export interface SyncFileInfo {
+  /** Normalized POSIX-style relative path under the sync root, without leading slash. */
+  readonly path: string;
+  readonly size?: number;
+  readonly etag?: string;
+  readonly lastModified?: number;
+}
+
+export interface SyncTransferOptions {
+  readonly signal?: AbortSignal;
+  readonly onProgress?: (loaded: number, total?: number) => void;
+}
+
+export interface SyncPutOptions extends SyncTransferOptions {
+  readonly contentType?: string;
+  /** Optional ETag precondition; drivers that support conditional writes fail on mismatch. */
+  readonly ifMatch?: string;
+}
+
+export interface SyncConnectionTestResult {
+  readonly ok: boolean;
+  readonly message?: string;
+}
+
+/**
+ * Storage driver for a cloud sync provider. Lunar's sync engine owns diffing, merging,
+ * tombstones and scheduling; the driver only implements remote file/object storage.
+ */
+export interface SyncStorageDriver {
+  testConnection(signal?: AbortSignal): Promise<SyncConnectionTestResult>;
+  stat(path: string, signal?: AbortSignal): Promise<SyncFileInfo | undefined>;
+  list(prefix: string, signal?: AbortSignal): Promise<readonly SyncFileInfo[]>;
+  get(path: string, options?: SyncTransferOptions): Promise<Uint8Array | undefined>;
+  put(path: string, data: Uint8Array, options?: SyncPutOptions): Promise<{ readonly etag?: string }>;
+  delete(path: string, signal?: AbortSignal): Promise<void>;
+}
+
+/** Registers custom cloud sync storage providers declared under `contributes.syncProviders`. */
+export interface SyncAPI {
+  registerProvider(id: string, driver: SyncStorageDriver): Disposable;
 }
 
 export interface HostServicesAPI {

@@ -12,6 +12,7 @@ import { Uniwind, useCSSVariable, useUniwind } from 'uniwind';
 import { AppProviders } from '@/components/providers/app-providers';
 import { ExternalEpubShareListener } from '@/features/library';
 import { PluginRuntimeProvider } from '@/features/plugins';
+import { SyncRuntimeProvider } from '@/features/sync';
 import { applyLanguagePreference } from '@/i18n';
 import { useApplicationLaunchStore, useApplicationSettingsStore } from '@/stores';
 
@@ -67,12 +68,14 @@ export default function RootLayout() {
         <NavigationBar hidden={false} style={isDark ? 'dark' : 'light'} />
         <ExternalEpubShareListener />
         <PluginRuntimeProvider>
-          <Stack screenOptions={{ headerShown: false }}>
-            <Stack.Screen name="index" />
-            <Stack.Screen name="(tabs)" />
-            <Stack.Screen name="reader/[bookId]" />
-            <Stack.Screen name="import-epub" />
-          </Stack>
+          <SyncRuntimeProvider>
+            <Stack screenOptions={{ headerShown: false }}>
+              <Stack.Screen name="index" />
+              <Stack.Screen name="(tabs)" />
+              <Stack.Screen name="reader/[bookId]" />
+              <Stack.Screen name="import-epub" />
+            </Stack>
+          </SyncRuntimeProvider>
         </PluginRuntimeProvider>
       </ThemeProvider>
     </AppProviders>

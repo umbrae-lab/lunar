@@ -22,9 +22,15 @@ import ChevronsLeft from 'lucide-react-native/icons/chevrons-left';
 import ChevronsRight from 'lucide-react-native/icons/chevrons-right';
 import Circle from 'lucide-react-native/icons/circle';
 import CircleCheck from 'lucide-react-native/icons/circle-check';
+import Cloud from 'lucide-react-native/icons/cloud';
+import CloudCheck from 'lucide-react-native/icons/cloud-check';
+import CloudDownload from 'lucide-react-native/icons/cloud-download';
+import CloudOff from 'lucide-react-native/icons/cloud-off';
+import CloudUpload from 'lucide-react-native/icons/cloud-upload';
 import Code from 'lucide-react-native/icons/code';
 import Copy from 'lucide-react-native/icons/copy';
 import Crop from 'lucide-react-native/icons/crop';
+import Database from 'lucide-react-native/icons/database';
 import Download from 'lucide-react-native/icons/download';
 import EllipsisVertical from 'lucide-react-native/icons/ellipsis-vertical';
 import FolderOpen from 'lucide-react-native/icons/folder-open';
@@ -48,8 +54,10 @@ import Play from 'lucide-react-native/icons/play';
 import Plus from 'lucide-react-native/icons/plus';
 import Puzzle from 'lucide-react-native/icons/puzzle';
 import Quote from 'lucide-react-native/icons/quote';
+import RefreshCw from 'lucide-react-native/icons/refresh-cw';
 import RotateCcw from 'lucide-react-native/icons/rotate-ccw';
 import Search from 'lucide-react-native/icons/search';
+import Server from 'lucide-react-native/icons/server';
 import Settings from 'lucide-react-native/icons/settings';
 import Share from 'lucide-react-native/icons/share';
 import Share2 from 'lucide-react-native/icons/share-2';
@@ -90,11 +98,17 @@ const Icons = {
   chevronsRight: ChevronsRight,
   circle: Circle,
   close: X,
+  cloud: Cloud,
+  cloudCheck: CloudCheck,
+  cloudDownload: CloudDownload,
+  cloudOff: CloudOff,
+  cloudUpload: CloudUpload,
   code: Code,
   codeBlock: Braces,
   comment: MessageSquareText,
   copy: Copy,
   crop: Crop,
+  database: Database,
   delete: Trash2,
   download: Download,
   export: Share,
@@ -120,9 +134,11 @@ const Icons = {
   progress: GitCommitHorizontal,
   quote: Quote,
   quoteBlock: TextQuote,
+  refresh: RefreshCw,
   retry: RotateCcw,
   search: Search,
   selectAll: CheckCheck,
+  server: Server,
   settings: Settings,
   share: Share2,
   sparkles: Sparkles,
