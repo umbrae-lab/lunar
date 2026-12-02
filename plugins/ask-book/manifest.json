@@ -20,7 +20,7 @@
   ],
   "contributes": {
     "slots": {
-      "reader.panel": [{ "id": "ask", "title": "%name%", "icon": "sparkles" }]
+      "reader.panel": [{ "id": "ask", "title": "%panel.title%", "icon": "sparkles" }]
     },
     "settings": [
       {

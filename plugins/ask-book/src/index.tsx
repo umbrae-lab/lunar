@@ -1,5 +1,5 @@
 import { definePlugin, type SlotProps } from '@umbrae-labs/lunar-plugin-sdk';
-import { EmptyState } from '@umbrae-labs/lunar-plugin-sdk/ui';
+import { EmptyState, Stack } from '@umbrae-labs/lunar-plugin-sdk/ui';
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 
 import { AskBookPanel } from './panel';
@@ -44,7 +44,16 @@ export default definePlugin({
       }, [isOpen, passage]);
 
       if (isOpen === false) return null;
-      if (!passage) return <EmptyState icon="sparkles" title={ctx.i18n.t('empty.title')} />;
+      if (!passage)
+        return (
+          <Stack justify="center" style={{ flex: 1 }}>
+            <EmptyState
+              icon="sparkles"
+              title={ctx.i18n.t('empty.title')}
+              description={ctx.i18n.t('empty.description')}
+            />
+          </Stack>
+        );
       return <AskBookPanel key={passage.id} passage={passage.text} />;
     }
 
