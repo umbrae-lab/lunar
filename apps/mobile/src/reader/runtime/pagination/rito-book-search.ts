@@ -133,6 +133,11 @@ export class RitoBookSearch {
         found += results.length;
         request.onBatch({ results, searchedChapters: index + 1, totalChapters: this.chapters.length });
         if (response.truncated || response.results.length > remaining) return { truncated: true };
+        // Both sessions share Rito's native executor. Give UI cancellation and
+        // foreground navigation a turn before submitting the next chapter.
+        if (index + 1 < this.chapters.length) {
+          await new Promise<void>((resume) => setTimeout(resume, 0));
+        }
       }
       return { truncated: false };
     } finally {

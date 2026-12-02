@@ -161,4 +161,17 @@ describe('Rito whole-book search', () => {
     expect(open.mock.calls[0][1].sessionId).not.toBe(open.mock.calls[1][1].sessionId);
     expect(session.dispose).toHaveBeenCalledTimes(2);
   });
+
+  it('yields after delivering a chapter so dismissal cannot submit the next native request', async () => {
+    const { searcher, loadData, onBatch, session, controller } = fixture(new Map());
+    onBatch.mockImplementationOnce(() => {
+      setTimeout(() => controller.abort(), 0);
+    });
+    await expect(
+      searcher.search({ query: 'cat', onBatch, signal: controller.signal }, layoutRequest, loadData),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(session.search).toHaveBeenCalledOnce();
+    expect(session.requestArtifact).not.toHaveBeenCalled();
+    expect(session.dispose).toHaveBeenCalledOnce();
+  });
 });

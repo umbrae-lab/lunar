@@ -1,4 +1,4 @@
-import { BottomSheetFlatList } from '@gorhom/bottom-sheet';
+import { BottomSheetFlatList, BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import { BottomSheet } from 'heroui-native/bottom-sheet';
 import { Button } from 'heroui-native/button';
 import { SearchField } from 'heroui-native/search-field';
@@ -7,6 +7,7 @@ import { useToast } from 'heroui-native/toast';
 import { useCallback, useEffect, useState } from 'react';
 import { BackHandler, Keyboard, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { withUniwind } from 'uniwind';
 
 import { useTranslation } from '@/i18n';
 import type { ReaderBookSearchHit, ReaderRuntime } from '@/reader';
@@ -16,6 +17,7 @@ import { useReaderErrorToast } from '../../hooks/session/use-reader-error-toast'
 import { getBarInset } from '../navigation/layout';
 
 export const BookSearchQueryLimit = 200;
+const BookSearchInput = withUniwind(BottomSheetTextInput);
 
 interface BookSearchProps {
   readonly bookId: string;
@@ -32,7 +34,6 @@ export function BookSearch({ bookId, isOpen, initialQuery, runtime, onOpenChange
   const bottomInset = getBarInset(bottom);
   const [query, setQuery] = useState(initialQuery);
   const searchText = query.trim();
-  const { report, retry } = useReaderBookSearch(runtime, searchText, isOpen);
   const handleOpenChange = useCallback(
     (open: boolean) => {
       if (!open) Keyboard.dismiss();
@@ -44,6 +45,7 @@ export function BookSearch({ bookId, isOpen, initialQuery, runtime, onOpenChange
     onOpenChange: handleOpenChange,
     onFailure: () => toast.show({ variant: 'danger', label: t('reader.bookSearchNavigationFailed') }),
   });
+  const { report, retry } = useReaderBookSearch(runtime, searchText, isOpen && !busy);
   useReaderErrorToast({ bookId, error: report?.error, label: t('reader.bookSearchFailed') });
 
   useEffect(() => {
@@ -77,14 +79,20 @@ export function BookSearch({ bookId, isOpen, initialQuery, runtime, onOpenChange
             <BottomSheet.Title className="text-xl text-foreground">{t('reader.bookSearchTitle')}</BottomSheet.Title>
             <SearchField value={query} onChange={setQuery} isDisabled={busy}>
               <SearchField.Group>
-                <SearchField.Input
+                <BookSearchInput
+                  className="min-h-12 flex-1 rounded-xl border border-transparent bg-default px-3 pe-11 text-base text-foreground focus:border-accent disabled:opacity-disabled rtl:text-right"
+                  accessibilityRole="search"
                   accessibilityLabel={t('reader.bookSearchField')}
+                  editable={!busy}
                   maxLength={BookSearchQueryLimit}
+                  onChangeText={setQuery}
                   placeholder={t('reader.bookSearchField')}
+                  placeholderTextColorClassName="accent-field-placeholder"
                   returnKeyType="search"
-                  variant="secondary"
+                  selectionColorClassName="accent-accent"
+                  value={query}
                 />
-                <SearchField.ClearButton accessibilityLabel={t('library.clearSearch')} />
+                <SearchField.ClearButton accessibilityLabel={t('library.clearSearch')} isDisabled={busy} />
               </SearchField.Group>
             </SearchField>
             {waiting && (
