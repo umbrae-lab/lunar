@@ -1,12 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import {
-  useDownloads,
-  usePlugin,
-  useT,
-  type DownloadInfo,
-  type IconSpec,
-  type RouteProps,
-} from '@umbrae-labs/lunar-plugin-sdk';
+import { useDownloads, usePlugin, useT, type DownloadInfo, type RouteProps } from '@umbrae-labs/lunar-plugin-sdk';
 import {
   Button,
   Divider,
@@ -26,16 +19,31 @@ import {
 
 import { LnovelClient, parseNovelId } from './client';
 import { descriptionToText, normalizeImageUrl } from './content';
+import { formatDate, planBulkDownload, splitLabels } from './display';
 import { readVolumeDownloadSettings, volumeDownloadKey, volumeTitle, type VolumeDownloadParams } from './download';
 import type { LnovelBook, LnovelVolumeSummary } from './models';
+import {
+  ACTION_SIZE,
+  CHECK_ICON,
+  CoverFrame,
+  Description,
+  DOWNLOAD_ICON,
+  errorMessage,
+  LoadingView,
+  Meta,
+  RETRY_ICON,
+  SectionHeader,
+  TagChips,
+} from './parts';
 
 const COVER_ASPECT_RATIO = 3 / 4;
 const DETAIL_COVER_WIDTH = 104;
-const DESCRIPTION_PREVIEW_LIMIT = 120;
-const ACTION_SIZE = 40;
 const RING_SIZE = 30;
-const DOWNLOAD_ICON: IconSpec = { android: 'arrow_downward', ios: 'arrow.down.circle' };
-const RETRY_ICON: IconSpec = { android: 'refresh', ios: 'arrow.clockwise' };
+
+type DetailState =
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'ready'; readonly book: LnovelBook }
+  | { readonly kind: 'failed'; readonly message: string };
 
 export function BookScreen({ params }: RouteProps) {
   const t = useT();
@@ -49,105 +57,167 @@ export function BookScreen({ params }: RouteProps) {
     for (const download of downloads) if (download.key && !byKey.has(download.key)) byKey.set(download.key, download);
     return byKey;
   }, [downloads]);
-  const [book, setBook] = useState<LnovelBook>();
+  const [state, setState] = useState<DetailState>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  // Volumes whose enqueue call is still in flight, so a second tap cannot queue them twice.
+  const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
+  const [bulkRunning, setBulkRunning] = useState(false);
 
   useEffect(() => {
-    if (nid === undefined) {
-      setBook(undefined);
-      setError(t('search.invalid'));
-      setLoading(false);
-      return;
-    }
+    if (nid === undefined) return;
     const controller = new AbortController();
-    setBook(undefined);
-    setError('');
-    setLoading(true);
+    setState({ kind: 'loading' });
     void client
       .getBook(nid, controller.signal)
-      .then((loaded) => {
-        if (!controller.signal.aborted) setBook(loaded);
+      .then((book) => {
+        if (!controller.signal.aborted) setState({ kind: 'ready', book });
       })
       .catch((reason: unknown) => {
-        if (!controller.signal.aborted) setError(errorMessage(reason));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
+        if (controller.signal.aborted) return;
+        setState({ kind: 'failed', message: errorMessage(reason) });
+        ctx.ui.toast(t('book.loadFailed'), 'danger');
       });
     return () => controller.abort();
   }, [attempt, client, nid]);
 
-  async function enqueueVolume(volume: LnovelVolumeSummary) {
-    if (!book) return;
+  if (nid === undefined) {
+    return (
+      <Stack align="center" justify="center" padding="xl" style={{ flex: 1 }}>
+        <EmptyState icon="info" title={t('book.invalid')} description={t('search.invalid')} />
+      </Stack>
+    );
+  }
+
+  if (state.kind === 'loading') {
+    return (
+      <Stack justify="center" style={{ flex: 1 }}>
+        <LoadingView label={t('book.loading')} />
+      </Stack>
+    );
+  }
+
+  if (state.kind === 'failed') {
+    return (
+      <Stack align="center" justify="center" padding="xl" style={{ flex: 1 }}>
+        <EmptyState
+          icon="info"
+          title={t('book.loadFailed')}
+          description={state.message}
+          action={{ label: t('feed.retry'), onPress: () => setAttempt((value) => value + 1) }}
+        />
+      </Stack>
+    );
+  }
+
+  const { book } = state;
+  const keyOf = (volume: LnovelVolumeSummary) => volumeDownloadKey(book, volume);
+  const bulkPlan = planBulkDownload(
+    book.volumes.filter((volume) => !pending.has(keyOf(volume))),
+    (volume) => volumeDownloads.get(keyOf(volume)),
+  );
+  const bulkCount = bulkPlan.enqueue.length + bulkPlan.resume.length;
+  const author = roleNames(book, 'author');
+  const illustrator = roleNames(book, 'illustrator');
+  const labels = splitLabels(book.labels);
+  const description = descriptionToText(book.description);
+
+  function setVolumesPending(keys: readonly string[], value: boolean) {
+    setPending((current) => {
+      const next = new Set(current);
+      for (const key of keys) {
+        if (value) next.add(key);
+        else next.delete(key);
+      }
+      return next;
+    });
+  }
+
+  async function enqueue(volume: LnovelVolumeSummary) {
+    await ctx.downloads.enqueue<VolumeDownloadParams>(
+      'volume',
+      { book, summary: volume, settings: readVolumeDownloadSettings(ctx.settings) },
+      { title: volumeTitle(book, volume), coverUrl: safeCoverUrl(volume.cover || book.cover), key: keyOf(volume) },
+    );
+  }
+
+  async function downloadVolume(volume: LnovelVolumeSummary) {
     const confirmed = await ctx.ui.confirm({
       title: t('download.confirmTitle'),
       message: t('download.confirmMessage', { title: volume.title }),
       confirmLabel: t('download.confirm'),
     });
     if (!confirmed) return;
-
-    setError('');
+    const key = keyOf(volume);
+    setVolumesPending([key], true);
     try {
-      await ctx.downloads.enqueue<VolumeDownloadParams>(
-        'volume',
-        { book, summary: volume, settings: readVolumeDownloadSettings(ctx.settings) },
-        {
-          title: volumeTitle(book, volume),
-          coverUrl: safeCoverUrl(volume.cover || book.cover),
-          key: volumeDownloadKey(book, volume),
-        },
-      );
-      ctx.ui.toast(t('download.queued'));
+      await enqueue(volume);
+      ctx.ui.toast(t('download.queued'), 'success');
     } catch (reason) {
-      const message = errorMessage(reason);
-      setError(message);
-      ctx.ui.toast(`${t('download.failed')}: ${message}`, 'danger');
+      ctx.ui.toast(`${t('download.failed')}: ${errorMessage(reason)}`, 'danger');
+    } finally {
+      setVolumesPending([key], false);
     }
   }
 
-  if (loading) {
-    return (
-      <ScrollArea padding="md" gap="md">
-        <Row gap="sm" align="center">
-          <Spinner />
-          <Text tone="muted">{t('book.loading')}</Text>
-        </Row>
-      </ScrollArea>
-    );
+  async function downloadAll() {
+    const confirmed = await ctx.ui.confirm({
+      title: t('download.allConfirmTitle'),
+      message: t('download.allConfirmMessage', { volumes: bulkCount }),
+      confirmLabel: t('download.confirm'),
+    });
+    if (!confirmed) return;
+    const keys = bulkPlan.enqueue.map(keyOf);
+    setBulkRunning(true);
+    setVolumesPending(keys, true);
+    let queued = 0;
+    try {
+      for (const downloadId of bulkPlan.resume) {
+        ctx.downloads.resume(downloadId);
+        queued += 1;
+      }
+      // One at a time: the queue runs volumes serially anyway, and a failure stops the rest.
+      for (const volume of bulkPlan.enqueue) {
+        await enqueue(volume);
+        setVolumesPending([keyOf(volume)], false);
+        queued += 1;
+      }
+      ctx.ui.toast(t('download.allQueued', { count: queued }), 'success');
+    } catch (reason) {
+      ctx.ui.toast(`${t('download.failed')}: ${errorMessage(reason)}`, 'danger');
+    } finally {
+      setVolumesPending(keys, false);
+      setBulkRunning(false);
+    }
   }
 
-  if (!book) {
-    return (
-      <ScrollArea padding="md" gap="md">
-        <EmptyState
-          icon="info"
-          title={t('book.loadFailed')}
-          description={error}
-          action={
-            nid === undefined ? undefined : { label: t('feed.retry'), onPress: () => setAttempt((value) => value + 1) }
-          }
-        />
-      </ScrollArea>
+  let volumesAction: ReactNode = null;
+  if (bulkCount > 0 || bulkRunning) {
+    volumesAction = (
+      <Button variant="ghost" size="sm" icon={DOWNLOAD_ICON} loading={bulkRunning} onPress={() => void downloadAll()}>
+        {t('download.all')}
+      </Button>
+    );
+  } else if (book.volumes.some((volume) => volumeDownloads.has(keyOf(volume)))) {
+    volumesAction = (
+      <Button variant="ghost" size="sm" onPress={() => ctx.ui.openDownloads()}>
+        {t('download.openList')}
+      </Button>
     );
   }
-
-  const author = roleNames(book, 'author');
-  const illustrator = roleNames(book, 'illustrator');
-  const description = descriptionToText(book.description);
 
   return (
-    <ScrollArea padding="md" gap="lg">
+    <ScrollArea padding="lg" gap="lg">
       <Row gap="md" align="start">
         {book.cover ? (
-          <Image
-            source={{ uri: book.cover }}
-            aspectRatio={COVER_ASPECT_RATIO}
-            rounded="md"
-            accessibilityLabel={book.name}
-            style={{ width: DETAIL_COVER_WIDTH }}
-          />
+          <CoverFrame>
+            <Image
+              source={{ uri: book.cover }}
+              aspectRatio={COVER_ASPECT_RATIO}
+              rounded="md"
+              accessibilityLabel={t('book.cover', { title: book.name })}
+              style={{ width: DETAIL_COVER_WIDTH }}
+            />
+          </CoverFrame>
         ) : (
           <Surface
             tone="secondary"
@@ -165,67 +235,43 @@ export function BookScreen({ params }: RouteProps) {
           <Text size="lg" weight="bold">
             {book.name || t('book.untitled')}
           </Text>
-          {author ? <Meta icon="edit" text={`${t('book.author')}：${author}`} /> : null}
-          {illustrator ? <Meta icon="sparkles" text={`${t('book.illustrator')}：${illustrator}`} /> : null}
-          {book.updatedAt ? <Meta icon="timer" text={t('book.updated', { date: formatDate(book.updatedAt) })} /> : null}
+          {author ? <Meta icon="edit" text={t('book.author', { name: author })} /> : null}
+          {illustrator ? <Meta icon="sparkles" text={t('book.illustrator', { name: illustrator })} /> : null}
+          {labels.publisher ? <Meta icon="book" text={labels.publisher} /> : null}
+          {labels.status ? <Meta icon="info" text={labels.status} /> : null}
+          {book.updatedAt ? (
+            <Meta icon="timer" text={t('book.updated', { date: formatDate(book.updatedAt, ctx.i18n.locale) })} />
+          ) : null}
         </Stack>
       </Row>
 
-      {book.labels.length > 0 ? (
-        <Row wrap gap="xs">
-          {book.labels.slice(0, 10).map((label) => (
-            <Surface key={label} padding="xs" tone="secondary">
-              <Text size="xs" tone="muted">
-                {label}
-              </Text>
-            </Surface>
-          ))}
-        </Row>
-      ) : null}
-
+      <TagChips tags={labels.tags.slice(0, 10)} />
       {description ? <Description key={book.nid} text={description} /> : null}
 
-      {Boolean(error) && (
-        <Surface tone="secondary" padding="md">
-          <Stack gap="sm">
-            <Text tone="danger">{error}</Text>
-            <Button variant="ghost" onPress={() => setError('')}>
-              {t('state.dismiss')}
-            </Button>
-          </Stack>
-        </Surface>
-      )}
-
-      <Divider />
-
       <Stack gap="sm">
-        <Row justify="between" align="center" gap="sm">
-          <Row gap="xs" align="center">
-            <Text weight="semibold">{t('book.volumes')}</Text>
-            <Text size="xs" tone="muted">
-              {t('book.volumeCount', { count: book.volumes.length })}
-            </Text>
-          </Row>
-          {downloads.length > 0 ? (
-            <Button variant="ghost" size="sm" onPress={() => ctx.ui.openDownloads()}>
-              {t('download.openList')}
-            </Button>
-          ) : null}
-        </Row>
+        <SectionHeader
+          title={t('book.volumes')}
+          count={t('book.volumeCount', { count: book.volumes.length })}
+          action={volumesAction}
+        />
         {book.volumes.length === 0 ? (
-          <EmptyState icon="book" title={t('book.noVolumes')} />
+          <EmptyState icon="list" title={t('book.noVolumes')} />
         ) : (
-          <Surface tone="secondary" padding="none">
-            {book.volumes.map((volume, index) => (
-              <Stack key={volume.vid}>
-                {index > 0 && <Divider />}
-                <VolumeRow
-                  volume={volume}
-                  download={volumeDownloads.get(volumeDownloadKey(book, volume))}
-                  onDownload={() => void enqueueVolume(volume)}
-                />
-              </Stack>
-            ))}
+          <Surface padding="none">
+            {book.volumes.map((volume, index) => {
+              const key = keyOf(volume);
+              return (
+                <Stack key={volume.vid}>
+                  {index > 0 && <Divider />}
+                  <VolumeRow
+                    volume={volume}
+                    download={volumeDownloads.get(key)}
+                    enqueuing={pending.has(key)}
+                    onDownload={() => void downloadVolume(volume)}
+                  />
+                </Stack>
+              );
+            })}
           </Surface>
         )}
       </Stack>
@@ -241,41 +287,42 @@ export function BookScreen({ params }: RouteProps) {
 function VolumeRow({
   volume,
   download,
+  enqueuing,
   onDownload,
 }: {
   readonly volume: LnovelVolumeSummary;
   readonly download: DownloadInfo | undefined;
+  readonly enqueuing: boolean;
   readonly onDownload: () => void;
 }) {
   const t = useT();
   const ctx = usePlugin();
   const progress = download?.progress;
+  const busySlot = (
+    <Stack align="center" justify="center" style={{ width: ACTION_SIZE, height: ACTION_SIZE }}>
+      <Spinner size="sm" />
+    </Stack>
+  );
   let status: string | undefined;
+  let tone: 'muted' | 'danger' | 'success' = 'muted';
   let action: ReactNode;
 
   if (download && (download.status === 'queued' || download.status === 'running')) {
     if (download.phase === 'importing') {
       status = t('download.packaging');
-      action = (
-        <Stack align="center" justify="center" style={{ width: ACTION_SIZE, height: ACTION_SIZE }}>
-          <Spinner size="sm" />
-        </Stack>
-      );
+      action = busySlot;
     } else {
       status =
         download.status === 'queued'
           ? t('download.waiting')
           : progress?.total
-            ? [
-                t('download.progress', { completed: progress.completed, total: progress.total }),
-                progress.label,
-              ]
+            ? [t('download.progress', { completed: progress.completed, total: progress.total }), progress.label]
                 .filter(Boolean)
                 .join(' · ')
             : progress?.label || t('download.preparing');
       action = (
         <Pressable
-          accessibilityLabel={`${t('download.pause')} ${volume.title}`}
+          accessibilityLabel={t('download.pauseLabel', { title: volume.title })}
           onPress={() => ctx.downloads.pause(download.id)}>
           <Stack align="center" justify="center" style={{ width: ACTION_SIZE, height: ACTION_SIZE }}>
             <ProgressCircle
@@ -290,24 +337,34 @@ function VolumeRow({
   } else if (download && (download.status === 'paused' || download.status === 'failed')) {
     const paused = download.status === 'paused';
     status = paused ? t('download.paused') : t('download.failedShort');
+    if (!paused) tone = 'danger';
     action = (
       <IconButton
         icon={paused ? 'play' : RETRY_ICON}
-        accessibilityLabel={`${paused ? t('download.resume') : t('download.retry')} ${volume.title}`}
+        accessibilityLabel={t(paused ? 'download.resumeLabel' : 'download.retryLabel', { title: volume.title })}
         onPress={() => ctx.downloads.resume(download.id)}
       />
     );
+  } else if (download?.status === 'completed') {
+    status = t('download.imported');
+    tone = 'success';
+    action = (
+      <IconButton
+        icon={CHECK_ICON}
+        accessibilityLabel={t('download.openList')}
+        onPress={() => ctx.ui.openDownloads()}
+      />
+    );
+  } else if (enqueuing) {
+    status = t('download.enqueuing');
+    action = busySlot;
   } else {
-    status =
-      download?.status === 'completed'
-        ? t('download.imported')
-        : volume.volume && volume.volume !== volume.title
-          ? volume.volume
-          : undefined;
+    // Chapter counts arrive with the volume payload, so the idle row only shows the source label.
+    status = volume.volume && volume.volume !== volume.title ? volume.volume : undefined;
     action = (
       <IconButton
         icon={DOWNLOAD_ICON}
-        accessibilityLabel={`${t('download.volume')} ${volume.title}`}
+        accessibilityLabel={t('download.volumeLabel', { title: volume.title })}
         onPress={onDownload}
       />
     );
@@ -318,44 +375,13 @@ function VolumeRow({
       <Stack gap="xs" style={{ flex: 1 }}>
         <Text weight="medium">{volume.title}</Text>
         {status ? (
-          <Text size="xs" tone={download?.status === 'failed' ? 'danger' : 'muted'} numberOfLines={1}>
+          <Text size="xs" tone={tone} numberOfLines={1}>
             {status}
           </Text>
         ) : null}
       </Stack>
       {action}
     </Row>
-  );
-}
-
-function Meta({ icon, text }: { readonly icon: IconSpec; readonly text: string }) {
-  return (
-    <Row gap="xs" align="center">
-      <Icon name={icon} size={14} tone="muted" />
-      <Text size="sm" tone="muted" style={{ flex: 1 }}>
-        {text}
-      </Text>
-    </Row>
-  );
-}
-
-function Description({ text }: { readonly text: string }) {
-  const t = useT();
-  const [expanded, setExpanded] = useState(false);
-  const collapsible = text.length > DESCRIPTION_PREVIEW_LIMIT;
-  return (
-    <Stack gap="xs">
-      <Text size="sm" numberOfLines={expanded ? undefined : 6}>
-        {text}
-      </Text>
-      {collapsible && (
-        <Row>
-          <Button variant="ghost" size="sm" onPress={() => setExpanded(!expanded)}>
-            {expanded ? t('book.collapse') : t('book.expand')}
-          </Button>
-        </Row>
-      )}
-    </Stack>
   );
 }
 
@@ -367,21 +393,6 @@ function roleNames(book: LnovelBook, position: string): string {
     .join('、');
 }
 
-function formatDate(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  try {
-    return new Intl.DateTimeFormat('zh-CN', {
-      timeZone: 'Asia/Shanghai',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(date);
-  } catch {
-    return value.slice(0, 10);
-  }
-}
-
 function safeCoverUrl(value?: string): string | undefined {
   if (!value?.trim()) return undefined;
   try {
@@ -389,8 +400,4 @@ function safeCoverUrl(value?: string): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-function errorMessage(reason: unknown): string {
-  return reason instanceof Error ? reason.message : String(reason);
 }

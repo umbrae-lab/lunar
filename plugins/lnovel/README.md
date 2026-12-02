@@ -5,10 +5,10 @@ Uses the third-party [lnovel](https://lnovel.animes.garden/) aggregation API for
 ## Use
 
 1. Enable the plugin and open **Bili Light Novel** from plugin management.
-2. The home screen shows the public **周点击榜** (weekly visit ranking) with covers, authors, libraries, status, latest chapter, and a short description. Tap any card to open the book.
+2. The home screen shows the public **周点击榜** (weekly visit ranking) with ranks, covers, authors, libraries, status, latest chapter, and a short description, plus a refresh action beside the title. A failed load shows a retry action; a failed refresh keeps the ranking on screen. Tap any card to open the book.
 3. To open a book directly, paste its numeric ID or a book or volume link from BiliNovel or lnovel. The plugin uses the number in the link to look up the book through lnovel. The API does not offer title search.
-4. The detail screen shows the cover, author and illustrator, labels, update date, description, and the volume list. Each row ends in a download icon.
-5. Tap a volume’s download icon and confirm. The row shows chapter progress and offers pause, resume, and retry. During EPUB packaging and import, the row shows a spinner.
+4. The detail screen shows the cover and one icon row each for author, illustrator, imprint, serial status and update date (formatted for the app language), followed by genre tags, the description, and the volume list. Each row ends in a download icon.
+5. Tap a volume’s download icon and confirm, or use **全部下载** to queue every volume that is not downloaded yet and resume paused or failed ones. The row shows chapter progress and offers pause, resume, and retry; during EPUB packaging and import it shows a spinner, and an imported volume shows a check that opens Lunar’s downloads page.
 
 The plugin registers two routes: `main` for the ranking and `book` for the detail page. The detail route is declared `hidden`, so it only appears as a navigation target inside the plugin and needs the `id` parameter.
 

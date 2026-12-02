@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { usePlugin, useT } from '@umbrae-labs/lunar-plugin-sdk';
 import {
   Button,
   EmptyState,
   Icon,
+  IconButton,
   Image,
   Pressable,
   Row,
@@ -17,6 +18,7 @@ import {
 
 import { LnovelClient, parseNovelId } from './client';
 import type { LnovelTop, LnovelTopItem } from './models';
+import { ACTION_SIZE, CoverFrame, errorMessage, LoadingView, RETRY_ICON, SectionHeader } from './parts';
 
 /** Book covers are portrait; the list keeps every card on one baseline. */
 const COVER_ASPECT_RATIO = 3 / 4;
@@ -30,32 +32,30 @@ export function HomeScreen() {
   const [bookId, setBookId] = useState('');
   const [top, setTop] = useState<LnovelTop>();
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [searchError, setSearchError] = useState('');
 
-  useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
-    void loadTop(true);
+    void loadTop();
+    return () => request.current?.abort();
   }, [client]);
 
-  async function loadTop(initial: boolean) {
+  async function loadTop() {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
-    if (initial) setLoading(true);
-    else setRefreshing(true);
+    setLoading(true);
     setError('');
     try {
       const loaded = await client.top(controller.signal);
       if (!controller.signal.aborted) setTop(loaded);
     } catch (reason) {
-      if (!controller.signal.aborted) setError(errorMessage(reason));
+      if (controller.signal.aborted) return;
+      // A failed refresh keeps the ranking already on screen.
+      setError(errorMessage(reason));
+      ctx.ui.toast(t('feed.failed'), 'danger');
     } finally {
-      if (!controller.signal.aborted) {
-        setLoading(false);
-        setRefreshing(false);
-      }
+      if (!controller.signal.aborted) setLoading(false);
     }
   }
 
@@ -76,79 +76,46 @@ export function HomeScreen() {
 
   const openBook = (nid: number) => ctx.ui.openRoute('book', { id: String(nid) });
 
-  return (
-    <ScrollArea padding="md" gap="lg">
+  let content: ReactNode;
+  if (top) {
+    const refresh = loading ? (
+      <Stack align="center" justify="center" style={{ width: ACTION_SIZE, height: ACTION_SIZE }}>
+        <Spinner size="sm" />
+      </Stack>
+    ) : (
+      <IconButton icon={RETRY_ICON} accessibilityLabel={t('feed.refresh')} onPress={() => void loadTop()} />
+    );
+    content = (
       <Stack gap="sm">
-        <Row gap="sm" align="center">
-          <Stack style={{ flex: 1 }}>
-            <TextField
-              value={bookId}
-              placeholder={t('search.placeholder')}
-              keyboardType="text"
-              onChangeText={updateBookId}
-              onSubmit={submitId}
-            />
+        <SectionHeader title={t('feed.title')} count={t('feed.count', { count: top.items.length })} action={refresh} />
+        {top.items.length === 0 ? (
+          <EmptyState icon="book" title={t('feed.empty')} />
+        ) : (
+          <Stack gap="sm">
+            {top.items.map((item) => (
+              <BookCard key={item.nid} item={item} onOpen={openBook} />
+            ))}
           </Stack>
-          <Button icon="search" onPress={submitId}>
-            {t('search.submit')}
-          </Button>
-        </Row>
-        <Text size="xs" tone="muted">
-          {t('search.hint')}
-        </Text>
-        {Boolean(searchError) && (
-          <Text size="xs" tone="danger">
-            {searchError}
-          </Text>
         )}
       </Stack>
+    );
+  } else if (loading) {
+    content = <LoadingView label={t('feed.loading')} />;
+  } else {
+    content = (
+      <EmptyState
+        icon="info"
+        title={t('feed.failed')}
+        description={error}
+        action={{ label: t('feed.retry'), onPress: () => void loadTop() }}
+      />
+    );
+  }
 
-      {loading ? (
-        <Row gap="sm" align="center">
-          <Spinner />
-          <Text tone="muted">{t('feed.loading')}</Text>
-        </Row>
-      ) : top ? (
-        <Stack gap="sm">
-          <Row justify="between" align="center" gap="sm">
-            <Stack gap="xs">
-              <Text size="lg" weight="semibold">
-                {t('feed.title')}
-              </Text>
-              <Text size="xs" tone="muted">
-                {t('feed.count', { count: top.items.length })}
-              </Text>
-            </Stack>
-            <Button variant="ghost" size="sm" disabled={refreshing} onPress={() => void loadTop(false)}>
-              {refreshing ? t('feed.loading') : t('feed.refresh')}
-            </Button>
-          </Row>
-          {top.items.length === 0 ? (
-            <EmptyState icon="book" title={t('feed.empty')} />
-          ) : (
-            top.items.map((item) => <BookCard key={item.nid} item={item} onOpen={openBook} />)
-          )}
-        </Stack>
-      ) : (
-        <EmptyState
-          icon="info"
-          title={t('feed.failed')}
-          description={error}
-          action={{ label: t('feed.retry'), onPress: () => void loadTop(true) }}
-        />
-      )}
-
-      {Boolean(error) && Boolean(top) && (
-        <Surface tone="secondary" padding="md">
-          <Stack gap="sm">
-            <Text tone="danger">{error}</Text>
-            <Button variant="ghost" onPress={() => void loadTop(false)}>
-              {t('feed.retry')}
-            </Button>
-          </Stack>
-        </Surface>
-      )}
-
+  return (
+    <ScrollArea padding="lg" gap="xl">
+      <SearchBar value={bookId} error={searchError} onChangeText={updateBookId} onSubmit={submitId} />
+      {content}
       <Text size="xs" tone="muted">
         {t('state.notice')}
       </Text>
@@ -156,24 +123,61 @@ export function HomeScreen() {
   );
 }
 
+/** The field and its button share one row; the line below shows either the hint or the error. */
+function SearchBar({
+  value,
+  error,
+  onChangeText,
+  onSubmit,
+}: {
+  readonly value: string;
+  readonly error: string;
+  readonly onChangeText: (value: string) => void;
+  readonly onSubmit: () => void;
+}) {
+  const t = useT();
+  return (
+    <Stack gap="xs">
+      <Row gap="sm" align="center">
+        <Stack style={{ flex: 1 }}>
+          <TextField
+            value={value}
+            placeholder={t('search.placeholder')}
+            onChangeText={onChangeText}
+            onSubmit={onSubmit}
+          />
+        </Stack>
+        <Button icon="search" disabled={!value.trim()} onPress={onSubmit}>
+          {t('search.submit')}
+        </Button>
+      </Row>
+      <Text size="xs" tone={error ? 'danger' : 'muted'} style={{ paddingLeft: 4, paddingRight: 4 }}>
+        {error || t('search.hint')}
+      </Text>
+    </Stack>
+  );
+}
+
 function BookCard({ item, onOpen }: { readonly item: LnovelTopItem; readonly onOpen: (nid: number) => void }) {
   const t = useT();
   const meta = [item.author, item.library, item.status].filter((value): value is string => Boolean(value)).join(' · ');
+  const label = item.rank ? t('feed.rankLabel', { rank: item.rank, title: item.title }) : item.title;
   return (
-    <Pressable accessibilityLabel={item.title} onPress={() => onOpen(item.nid)}>
-      <Surface tone="secondary" padding="sm">
-        <Row gap="sm" align="start">
+    <Pressable accessibilityLabel={label} onPress={() => onOpen(item.nid)}>
+      <Surface padding="sm">
+        <Row gap="md" align="start">
           {item.cover ? (
-            <Image
-              source={{ uri: item.cover }}
-              aspectRatio={COVER_ASPECT_RATIO}
-              rounded="md"
-              accessibilityLabel={item.title}
-              style={{ width: COVER_WIDTH }}
-            />
+            <CoverFrame>
+              <Image
+                source={{ uri: item.cover }}
+                aspectRatio={COVER_ASPECT_RATIO}
+                rounded="md"
+                style={{ width: COVER_WIDTH }}
+              />
+            </CoverFrame>
           ) : (
             <Surface
-              tone="default"
+              tone="secondary"
               padding="none"
               style={{
                 width: COVER_WIDTH,
@@ -185,10 +189,10 @@ function BookCard({ item, onOpen }: { readonly item: LnovelTopItem; readonly onO
             </Surface>
           )}
           <Stack gap="xs" style={{ flex: 1 }}>
-            <Row gap="xs" align="center">
+            <Row gap="xs" align="start">
               {item.rank ? (
-                <Text size="xs" tone="accent" weight="semibold">
-                  #{item.rank}
+                <Text weight="bold" style={{ minWidth: 22 }}>
+                  {item.rank}
                 </Text>
               ) : null}
               <Text weight="semibold" numberOfLines={2} style={{ flex: 1 }}>
@@ -215,8 +219,4 @@ function BookCard({ item, onOpen }: { readonly item: LnovelTopItem; readonly onO
       </Surface>
     </Pressable>
   );
-}
-
-function errorMessage(reason: unknown): string {
-  return reason instanceof Error ? reason.message : String(reason);
 }
