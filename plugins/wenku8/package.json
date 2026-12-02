@@ -1,0 +1,26 @@
+{
+  "name": "@lunar/plugin-wenku8",
+  "version": "0.3.1",
+  "private": true,
+  "description": "Wenku8 catalogue browsing and volume-to-EPUB import for Lunar.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "lunar-plugin build",
+    "dev": "lunar-plugin dev",
+    "pack": "lunar-plugin pack",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "pnpm run typecheck && pnpm run test && lunar-plugin validate"
+  },
+  "dependencies": {
+    "fflate": "^0.8.3"
+  },
+  "devDependencies": {
+    "@umbrae-labs/lunar-plugin-cli": "workspace:*",
+    "@umbrae-labs/lunar-plugin-sdk": "workspace:*",
+    "@types/react": "~19.2.2",
+    "typescript": "~6.0.3",
+    "vitest": "3.2.4"
+  }
+}

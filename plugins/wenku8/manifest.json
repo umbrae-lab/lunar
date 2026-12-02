@@ -1,0 +1,76 @@
+{
+  "manifestVersion": 1,
+  "id": "moe.lunar.wenku8",
+  "name": "%name%",
+  "version": "0.3.1",
+  "sdk": "^0.1.6",
+  "trust": "full",
+  "main": "main.js",
+  "description": "%description%",
+  "author": "Lunar",
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "defaultLocale": "zh-CN",
+  "dataVersion": 1,
+  "activationEvents": [],
+  "permissions": [
+    {
+      "name": "library.import",
+      "reason": "%permission.library%"
+    },
+    {
+      "name": "network",
+      "reason": "%permission.network%"
+    }
+  ],
+  "contributes": {
+    "commands": [],
+    "slots": {
+      "app.route": [
+        {
+          "id": "main",
+          "title": "%route.title%",
+          "icon": "book"
+        },
+        {
+          "id": "book",
+          "title": "%route.bookTitle%",
+          "hidden": true
+        }
+      ],
+      "app.tab": [
+        {
+          "id": "main",
+          "route": "main",
+          "title": "%tab.title%",
+          "icon": "book"
+        }
+      ]
+    },
+    "settings": [
+      {
+        "key": "includeImages",
+        "type": "boolean",
+        "title": "%setting.images%",
+        "description": "%setting.imagesDescription%",
+        "default": true
+      },
+      {
+        "key": "requestDelayMs",
+        "type": "number",
+        "title": "%setting.delay%",
+        "description": "%setting.delayDescription%",
+        "default": 300,
+        "min": 100,
+        "max": 2000,
+        "step": 100
+      }
+    ],
+    "downloads": [
+      {
+        "id": "volume",
+        "title": "%download.kind%"
+      }
+    ]
+  }
+}

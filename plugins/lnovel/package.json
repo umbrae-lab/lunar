@@ -1,0 +1,29 @@
+{
+  "name": "@lunar/plugin-lnovel",
+  "version": "0.2.0",
+  "private": true,
+  "description": "lnovel catalogue browsing and volume-to-EPUB import for Lunar.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "lunar-plugin build",
+    "dev": "lunar-plugin dev",
+    "pack": "lunar-plugin pack",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "pnpm run typecheck && pnpm run test && lunar-plugin validate"
+  },
+  "dependencies": {
+    "@epubook/bundler": "0.0.12-beta.4",
+    "@epubook/core": "0.0.12-beta.4",
+    "@epubook/xml": "0.0.12-beta.4",
+    "fflate": "^0.8.3"
+  },
+  "devDependencies": {
+    "@umbrae-labs/lunar-plugin-cli": "workspace:*",
+    "@umbrae-labs/lunar-plugin-sdk": "workspace:*",
+    "@types/react": "~19.2.2",
+    "typescript": "~6.0.3",
+    "vitest": "3.2.4"
+  }
+}
