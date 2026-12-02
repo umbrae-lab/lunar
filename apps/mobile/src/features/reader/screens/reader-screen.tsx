@@ -833,7 +833,8 @@ export default function ReaderScreen() {
             />
           )}
 
-        {selection && viewport && !note.isOpen && !excerpt && (
+        {/* Drawers and modals opened from a selection cover its toolbar; the selection stays as context. */}
+        {selection && viewport && interaction.mode === 'selecting' && (
           <SelectionControls
             actions={selectionActions}
             endHandleLabel={t('reader.selectionEndHandle')}

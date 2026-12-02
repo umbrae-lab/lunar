@@ -109,6 +109,7 @@ export interface TextFieldProps {
   readonly disabled?: boolean;
   /** Keyboard suited to the expected input; the host maps it onto the platform keyboards. */
   readonly keyboardType?: 'text' | 'number';
+  /** Called when the user presses return; a multiline field then submits instead of adding a line break. */
   readonly onSubmit?: () => void;
 }
 

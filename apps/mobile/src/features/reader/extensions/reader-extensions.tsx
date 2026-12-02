@@ -13,7 +13,7 @@ import type { ReaderPanelDescriptor } from '../hooks/controls/use-reader-panels'
 
 export interface ReaderExtensionPanel extends ReaderPanelDescriptor {
   readonly title: string;
-  readonly renderContent: (props: { readonly close: () => void }) => ReactNode;
+  readonly renderContent: (props: { readonly close: () => void; readonly isOpen: boolean }) => ReactNode;
 }
 
 export interface ReaderExtensionOverlay {

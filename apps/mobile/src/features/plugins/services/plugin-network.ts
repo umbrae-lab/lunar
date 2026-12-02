@@ -60,6 +60,10 @@ export function createPluginNetwork(fetchImpl: FetchLike, streamingFetch: FetchL
     options: { readonly hostHeaders?: HostHeaders; readonly streaming: boolean },
     read: (response: Response, timers: RequestTimers) => Promise<T>,
   ): Promise<T> {
+    // Credentials can be loaded asynchronously before this method sees the request.
+    if (lifetime.aborted || request.signal?.aborted) {
+      throw new LunarPluginError('CANCELLED', 'The request was cancelled');
+    }
     const url = assertRequestAllowed(request);
     const method = request.method ?? 'GET';
     if (!['GET', 'POST', 'PUT', 'DELETE', 'HEAD', 'PATCH', 'PROPFIND', 'MKCOL'].includes(method)) {

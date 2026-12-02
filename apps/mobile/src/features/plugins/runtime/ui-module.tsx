@@ -271,6 +271,9 @@ function TextField({
         placeholder={placeholder}
         multiline={multiline}
         keyboardType={keyboardType === 'number' ? 'number-pad' : 'default'}
+        // Return submits a multiline field that handles submission instead of adding a line break.
+        returnKeyType={multiline && onSubmit ? 'done' : undefined}
+        submitBehavior={multiline && onSubmit ? 'blurAndSubmit' : undefined}
         onSubmitEditing={onSubmit}
         onFocus={onFocus}
         onBlur={onBlur}

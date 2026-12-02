@@ -31,15 +31,18 @@ export function ExtensionPanel({ panel, isOpen, onOpenChange }: ExtensionPanelPr
         <BottomSheet.Content
           backgroundClassName="rounded-t-3xl bg-background dark:bg-overlay"
           bottomInset={bottomInset}
-          contentContainerClassName="px-0 pb-0!"
+          contentContainerClassName="h-full flex-1 p-0!"
           detached
+          enableDynamicSizing={false}
           enableOverDrag={false}
+          keyboardBlurBehavior="restore"
           snapPoints={['55%', '88%']}>
-          <View className="px-5 pb-2 pt-5">
+          <View className="px-5 pb-3">
             <BottomSheet.Title className="text-xl text-foreground">{panel.title}</BottomSheet.Title>
           </View>
-          <PanelScrollView contentContainerClassName="px-5 pb-6">
-            {hasOpened ? panel.renderContent({ close: () => onOpenChange(false) }) : null}
+          {/* Content can fill the drawer, so short states can center themselves. */}
+          <PanelScrollView contentContainerClassName="grow px-5 pb-6">
+            {hasOpened ? panel.renderContent({ close: () => onOpenChange(false), isOpen }) : null}
           </PanelScrollView>
         </BottomSheet.Content>
       </BottomSheet.Portal>
