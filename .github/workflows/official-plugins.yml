@@ -1,0 +1,157 @@
+name: Official plugins
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Check and package, sign candidate artifacts, or publish the packages from main
+        type: choice
+        options: [dry-run, signed-candidate, publish]
+        default: dry-run
+
+permissions:
+  contents: read
+
+concurrency:
+  group: official-plugins-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      tag: ${{ steps.target.outputs.tag }}
+    env:
+      MODE: ${{ inputs.mode }}
+    steps:
+      - name: Select the source commit and release tag
+        id: target
+        run: |
+          if [[ "$MODE" != dry-run && "$GITHUB_REF" != refs/heads/main ]]; then
+            echo 'Signing and publishing require the main branch.' >&2
+            exit 1
+          fi
+          echo "tag=official-plugins-$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+      - run: pnpm install --frozen-lockfile
+      - name: Check official plugins
+        run: |
+          pnpm --filter @lunar/plugin-wenku8 --filter @lunar/plugin-lnovel \
+            --filter @lunar/plugin-ask-book --filter @lunar/plugin-google-drive run check
+      - name: Pack plugins and prepare signed market entries
+        env:
+          RELEASE_TAG: ${{ steps.target.outputs.tag }}
+          AUTHOR_SIGNING_KEY: ${{ inputs.mode != 'dry-run' && github.ref == 'refs/heads/main' && secrets.LUNAR_OFFICIAL_PLUGIN_SIGNING_KEY || '' }}
+          MARKET_SIGNING_KEY: ${{ inputs.mode != 'dry-run' && github.ref == 'refs/heads/main' && secrets.LUNAR_MARKET_SIGNING_KEY || '' }}
+        run: |
+          set -euo pipefail
+          artifacts="$GITHUB_WORKSPACE/artifacts/official-plugins"
+          mkdir -p "$artifacts/packages"
+          cli=(pnpm --filter @umbrae-labs/lunar-plugin-cli exec node bin/lunar-plugin.mjs)
+          pack_options=()
+
+          if [[ "$MODE" != dry-run ]]; then
+            if [[ -z "$AUTHOR_SIGNING_KEY" || -z "$MARKET_SIGNING_KEY" ]]; then
+              echo 'Configure the official author and market signing secrets first.' >&2
+              exit 1
+            fi
+            author_key=$(mktemp)
+            market_key=$(mktemp)
+            trap 'rm -f "$author_key" "$market_key"' EXIT
+            printf '%s\n' "$AUTHOR_SIGNING_KEY" > "$author_key"
+            printf '%s\n' "$MARKET_SIGNING_KEY" > "$market_key"
+            unset AUTHOR_SIGNING_KEY MARKET_SIGNING_KEY
+            node -e '
+              const { createPublicKey } = require("node:crypto");
+              const { readFileSync } = require("node:fs");
+              const keyId = file => createPublicKey(readFileSync(file)).export({ format: "jwk" }).x;
+              if (keyId(process.argv[1]) === keyId(process.argv[2])) throw Error("Use separate keys for the author and market");
+            ' "$author_key" "$market_key"
+            pack_options=(--key "$author_key")
+            mkdir -p "$artifacts/entries"
+          else
+            unset AUTHOR_SIGNING_KEY MARKET_SIGNING_KEY
+          fi
+
+          for name in wenku8 lnovel ask-book google-drive; do
+            project="$GITHUB_WORKSPACE/plugins/$name"
+            read -r id version < <(node -p 'const { id, version } = require(process.argv[1]); `${id} ${version}`' "$project/manifest.json")
+            asset="$id-$version.lunar-plugin"
+            "${cli[@]}" pack "$project" "${pack_options[@]}"
+            cp "$project/dist/$asset" "$artifacts/packages/$asset"
+            if [[ "$MODE" != dry-run ]]; then
+              url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/$asset"
+              "${cli[@]}" market-entry "$artifacts/packages/$asset" \
+                --url "$url" --key "$author_key" --out "$artifacts/entries/$id.json"
+            fi
+          done
+
+          if [[ "$MODE" != dry-run ]]; then
+            mirror=$(node -p 'require("./config/config.json").githubMirror ?? ""')
+            market_options=(--config-out "$artifacts/official-only-preview/config.json")
+            if [[ -n "$mirror" ]]; then market_options+=(--mirror "$mirror"); fi
+            "${cli[@]}" market-index "$artifacts"/entries/*.json --key "$market_key" \
+              --out "$artifacts/official-only-preview/index.json" "${market_options[@]}"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: official-plugins-${{ inputs.mode }}-${{ github.sha }}
+          path: artifacts/official-plugins
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: inputs.mode == 'publish' && github.ref == 'refs/heads/main'
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: official-plugins-publish-${{ github.sha }}
+          path: artifacts
+      - name: Publish the verified archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.package.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if tagged_commit=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha 2>/dev/null); then
+            if [[ "$tagged_commit" != "$GITHUB_SHA" ]]; then
+              echo 'The release tag already points to another commit.' >&2
+              exit 1
+            fi
+          fi
+          if is_draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [[ "$is_draft" == true ]]; then
+              draft_commit=$(gh release view "$RELEASE_TAG" --json targetCommitish --jq .targetCommitish)
+              if [[ "$draft_commit" != "$GITHUB_SHA" ]]; then
+                echo 'The existing release draft targets another commit.' >&2
+                exit 1
+              fi
+              gh release upload "$RELEASE_TAG" artifacts/packages/*.lunar-plugin --clobber
+            fi
+            published="$RUNNER_TEMP/official-plugins-existing"
+            gh release download "$RELEASE_TAG" --pattern '*.lunar-plugin' --dir "$published"
+            diff -qr artifacts/packages "$published"
+            if [[ "$is_draft" == true ]]; then
+              gh release edit "$RELEASE_TAG" --draft=false --latest=false
+            fi
+          else
+            gh release create "$RELEASE_TAG" \
+              --target "$GITHUB_SHA" --draft --latest=false --title "Official plugins · ${GITHUB_SHA:0:12}" \
+              --notes "Signed official plugin packages built from $GITHUB_SHA."
+            gh release upload "$RELEASE_TAG" artifacts/packages/*.lunar-plugin
+            gh release edit "$RELEASE_TAG" --draft=false --latest=false
+          fi
