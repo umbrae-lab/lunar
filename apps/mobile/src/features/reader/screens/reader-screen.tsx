@@ -28,7 +28,7 @@ import { Marks } from '../components/panels/marks';
 import { Toc } from '../components/panels/toc';
 import { Typography } from '../components/panels/typography';
 import { Appearance } from '../components/panels/appearance';
-import { BookSearch, BookSearchQueryLimit } from '../components/panels/book-search';
+import { BookSearch, BookSearchQueryLimit, type BookSearchRequest } from '../components/panels/book-search';
 import { Controls } from '../components/navigation/controls';
 import { getReaderChromeInsets } from '../components/navigation/layout';
 import { ReaderFloatingButton } from '../components/controls/floating-button';
@@ -272,7 +272,8 @@ export default function ReaderScreen() {
   );
   const panels = useReaderPanels(panelDescriptors);
   const { toggleControls, selectPanel, setPanelOpen } = panels;
-  const [bookSearch, setBookSearch] = useState<{ bookId: string; query: string; version: number }>();
+  const [bookSearch, setBookSearch] = useState<BookSearchRequest>();
+  const currentBookSearch = bookSearch?.bookId === bookId ? bookSearch : undefined;
   const setBookSearchOpen = useCallback((open: boolean) => setPanelOpen('book-search', open), [setPanelOpen]);
   useEffect(() => {
     if (bookSearch && bookSearch.bookId !== bookId) setBookSearchOpen(false);
@@ -930,16 +931,13 @@ export default function ReaderScreen() {
           snapshot={session.snapshot}
           toc={session.toc}
         />
-        {bookSearch && bookSearch.bookId === bookId && (
-          <BookSearch
-            key={`${bookSearch.bookId}:${bookSearch.version}`}
-            bookId={bookSearch.bookId}
-            initialQuery={bookSearch.query}
-            isOpen={isFocused && panels.activePanel === 'book-search'}
-            onOpenChange={setBookSearchOpen}
-            runtime={session.runtime}
-          />
-        )}
+        {/* HeroUI opens after the mounted drawer transitions from closed to open. */}
+        <BookSearch
+          request={currentBookSearch}
+          isOpen={isFocused && currentBookSearch !== undefined && panels.activePanel === 'book-search'}
+          onOpenChange={setBookSearchOpen}
+          runtime={session.runtime}
+        />
         <Marks
           isOpen={panels.activePanel === 'marks'}
           onOpenChange={(open) => panels.setPanelOpen('marks', open)}
