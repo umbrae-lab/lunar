@@ -1,12 +1,12 @@
 # Bili Light Novel for Lunar
 
-Browses lnovel's public weekly ranking, opens a book by its numeric ID or page URL, and imports one volume at a time into the Lunar library as an **EPUB 3** package. Lunar's existing reader handles reading, bookmarks, annotations, and reading progress.
+Uses the third-party [lnovel](https://lnovel.animes.garden/) aggregation API for the public [BiliNovel](https://www.linovelib.com/) catalog. The plugin shows the weekly ranking, opens a book by its numeric ID or page URL, and imports one volume at a time into the Lunar library as an **EPUB 3** package.
 
 ## Use
 
 1. Enable the plugin and open **Bili Light Novel** from plugin management.
 2. The home screen shows the public **周点击榜** (weekly visit ranking) with covers, authors, libraries, status, latest chapter, and a short description. Tap any card to open the book.
-3. To open a book directly, paste its numeric ID, an `lnovel.animes.garden/bili/novel/<id>` URL, or a volume URL. lnovel has no public search endpoint, so there is no title search.
+3. To open a book directly, paste its numeric ID or a book or volume link from BiliNovel or lnovel. The plugin uses the number in the link to look up the book through lnovel. The API does not offer title search.
 4. The detail screen shows the cover, author and illustrator, labels, update date, description, and the volume list. Each row ends in a download icon.
 5. Tap a volume’s download icon and confirm. The row shows chapter progress and offers pause, resume, and retry. During EPUB packaging and import, the row shows a spinner.
 

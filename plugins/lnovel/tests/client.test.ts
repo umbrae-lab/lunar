@@ -55,6 +55,11 @@ describe('lnovel source parsing', () => {
     expect(parseNovelId('https://lnovel.animes.garden/bili/novel/8?from=share')).toBe(8);
     expect(parseNovelId('lnovel.animes.garden/bili/novel/8')).toBe(8);
     expect(parseNovelId('bili/novel/8')).toBe(8);
+    expect(parseNovelId('https://www.linovelib.com/novel/4972.html')).toBe(4972);
+    expect(parseNovelId('https://www.bilinovel.com/novel/4972/vol_306964.html?from=share')).toBe(4972);
+    expect(parseNovelId('bilinovel.net/novel/4972.html')).toBe(4972);
+    expect(parseNovelId('https://www.bilinovel.com.example.org/novel/4972.html')).toBeUndefined();
+    expect(parseNovelId('https://www.bilinovel.com/novel/4972/1234.html')).toBeUndefined();
     expect(parseNovelId('hello')).toBeUndefined();
     expect(parseNovelId('-1')).toBeUndefined();
   });

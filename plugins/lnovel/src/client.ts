@@ -89,11 +89,15 @@ export class LnovelClient {
   }
 }
 
-/** Accepts a bare numeric ID or any lnovel book URL and returns its numeric ID. */
+/** Accepts a numeric ID or a book URL from lnovel or its BiliNovel source. */
 export function parseNovelId(value: string): number | undefined {
   const input = value.trim();
   if (/^\d+$/.test(input)) return normalizeNovelId(input);
-  const match = /(?:^|\/)bili\/novel\/(\d+)(?:[/?#]|$)/i.exec(input);
+  const match =
+    /(?:^|\/)bili\/novel\/(\d+)(?:[/?#]|$)/i.exec(input) ??
+    /^(?:https?:\/\/)?(?:www\.)?(?:linovelib\.com|bilinovel\.(?:com|net))\/novel\/(\d+)(?:\.html|\/(?:vol_\d+\.html)?)(?:[?#]|$)/i.exec(
+      input,
+    );
   return match ? normalizeNovelId(match[1]!) : undefined;
 }
 
