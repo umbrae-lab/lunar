@@ -144,6 +144,22 @@ pnpm android
 
 模块名由 `@lunar/plugin-sdk` 改为 `@umbrae-labs/lunar-plugin-sdk` 之后，SDK 0.1.2 及更早的宿主无法加载新插件。宿主继续注册旧模块名以加载已安装的插件；CLI 拒绝仍然匹配 0.1.0–0.1.2 的 `sdk` 范围，旧版本应用在安装阶段即可拒绝新插件。
 
+## 官方插件
+
+在 **Actions → Official plugins → Run workflow** 选择执行模式。`dry-run` 可在任意分支运行，检查四个插件并上传未签名的 `.lunar-plugin` 供开发模式安装验证。`signed-candidate` 与 `publish` 只能在 `main` 运行。两者都上传签名包、每个插件的 `entries/<id>.json` 和只含官方插件的 `official-only-preview/`。`publish` 还在当前提交创建 `official-plugins-<commit>` GitHub Release，上传同一批签名包。插件 Release 不参与应用的 Latest 选择。发布插件更新时，同步递增对应 `manifest.json` 和 `package.json` 的版本。
+
+在 GitHub Actions 配置 `LUNAR_OFFICIAL_PLUGIN_SIGNING_KEY` 与 `LUNAR_MARKET_SIGNING_KEY`，分别保存作者和市场的 Ed25519 PKCS#8 PEM。更新时沿用作者密钥，市场签名密钥的公钥应匹配线上市场配置。首次创建作者密钥可使用 `lunar-plugin keygen author.pem`，私钥保存在受控存储中。签名候选的条目指向该提交的 Release，部署市场索引前确认 Release 已公开且其中的包与条目摘要匹配。上传中断后重试会核对草稿指向的提交，补齐附件并验证，再公开发布。同一标签已公开时，工作流会核对附件是否与本次产物一致。
+
+市场配置站点独立部署，工作流生成索引预览供核验。发布时，把已审核的 `entries/<id>.json` 按插件 ID 合并到市场当前的条目目录，保留其他插件条目。若维护方只保存了已签名的线上索引，从已验证索引的 `JSON.parse(index.payload).plugins` 导出每个条目，再按 ID 替换本次更新的条目。签名时继续使用线上 `indexUrl` 和可选 `githubMirror`。以下示例适用于同目录索引，`entries/` 包含合并后的完整条目集合。
+
+```sh
+pnpm --filter @umbrae-labs/lunar-plugin-cli exec node bin/lunar-plugin.mjs market-index \
+  "$MARKET_WORKDIR"/entries/*.json --key "$MARKET_KEY_FILE" \
+  --out "$MARKET_WORKDIR/site/index.json" --config-out "$MARKET_WORKDIR/site/config.json"
+```
+
+使用镜像时追加 `--mirror` 和线上镜像地址，索引在独立地址时追加 `--index-url`。将 `config.json` 与 `index.json` 发布到 `EXPO_PUBLIC_PLUGIN_MARKET_CONFIG_URL` 对应的市场站点，当前使用 `lunar-config.umbrae.cc`。部署后在客户端刷新市场，检查两个书源、AI 问书和 Google Drive 均可安装，已有条目仍能显示。插件签名、市场条目和站点配置细节见 [插件 SDK 发布说明](../packages/plugin-sdk/README.md)。
+
 ## R8 编译内存
 
 `Java heap space` 表示 Java 堆耗尽。针对 CNB 的 16 核、32 GiB 容器，`scripts/build-android.sh` 默认设置 Gradle 堆上限为 8192 MiB、Metaspace 上限为 1024 MiB，Kotlin 独立堆上限为 2048 MiB、Metaspace 上限为 512 MiB。Gradle worker 上限为 4，项目并行执行开启，兼顾编译速度和内存余量。worker 数量仅约束 Gradle 任务调度，R8 内部仍可使用多线程。R8 压缩和资源裁剪继续启用。
