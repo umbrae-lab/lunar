@@ -639,6 +639,8 @@ export interface HostServicesAPI {
 
 export interface GoogleDriveConnection {
   readonly email: string;
+  /** True once Google stops authorizing the account silently; call `connect()` to restore syncing. */
+  readonly needsReconnect?: boolean;
 }
 
 export interface GoogleDriveAPI {

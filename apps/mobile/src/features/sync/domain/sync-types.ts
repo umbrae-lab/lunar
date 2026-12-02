@@ -49,6 +49,19 @@ export interface SyncStorageDriver {
 
 export type SyncProviderKind = 'builtin' | 'plugin';
 
+/** Whether a provider that needs a signed-in account can sync right now. */
+export interface SyncProviderAccountStatus {
+  readonly state: 'connected' | 'disconnected' | 'reconnect';
+  readonly email?: string;
+}
+
+/** Lets the host show a provider's account without starting its plugin. */
+export interface SyncProviderAccount {
+  read(): Promise<SyncProviderAccountStatus>;
+  /** Plugin page where the user manages the account. */
+  readonly pageId?: string;
+}
+
 export interface ExternalSyncProviderRegistration {
   /** Globally unique id, e.g. `plugin:<pluginId>:<providerId>`. */
   readonly id: string;
@@ -57,6 +70,7 @@ export interface ExternalSyncProviderRegistration {
   readonly title: string;
   readonly description?: string;
   readonly icon?: IconSource;
+  readonly account?: SyncProviderAccount;
   readonly resolveDriver: () => Promise<SyncStorageDriver>;
 }
 
@@ -67,6 +81,7 @@ export interface SyncProviderDescriptor {
   readonly description?: string;
   readonly icon: IconSource;
   readonly pluginId?: string;
+  readonly account?: SyncProviderAccount;
   readonly available: boolean;
 }
 

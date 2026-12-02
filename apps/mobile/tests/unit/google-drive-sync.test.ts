@@ -153,6 +153,27 @@ describe('Google Drive authorization session', () => {
     await expect(session.storage.list('')).rejects.toThrow('different account');
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(new URL(fetch.mock.calls[0]![0]).pathname).toBe('/drive/v3/about');
+    expect(await session.getConnection()).toEqual({ email: account.email, needsReconnect: true });
+  });
+
+  it('flags a revoked account until the user connects again', async () => {
+    const { session, authorize, fetch } = setup(account);
+    authorize.mockResolvedValueOnce(null);
+    await expect(session.storage.list('')).rejects.toThrow('Reconnect Google Drive');
+    expect(await session.getConnection()).toEqual({ email: account.email, needsReconnect: true });
+
+    authorize.mockResolvedValueOnce('fresh-token');
+    fetch.mockResolvedValueOnce(about());
+    expect(await session.connect()).toEqual({ email: account.email });
+    expect(authorize).toHaveBeenLastCalledWith(account.email, true);
+    expect(await session.getConnection()).toEqual({ email: account.email });
+  });
+
+  it('keeps the account linked when Google is temporarily unreachable', async () => {
+    const { session, authorize } = setup(account);
+    authorize.mockRejectedValueOnce(new Error('DRIVE_AUTH_FAILED'));
+    await expect(session.storage.list('')).rejects.toThrow('DRIVE_AUTH_FAILED');
+    expect(await session.getConnection()).toEqual({ email: account.email });
   });
 
   it('does not let an existing sync driver write after switching Google accounts', async () => {

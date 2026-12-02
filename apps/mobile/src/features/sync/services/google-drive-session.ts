@@ -54,7 +54,7 @@ export class GoogleDriveSession implements GoogleDriveAPI {
     this.assertLive();
     const account = await this.options.readAccount();
     this.assertLive();
-    return account && { email: account.email };
+    return account && toConnection(account);
   }
 
   async connect(): Promise<GoogleDriveConnection | undefined> {
@@ -159,15 +159,42 @@ export class GoogleDriveSession implements GoogleDriveAPI {
     const previous = await this.options.readAccount();
     if (!previous) throw new Error('Connect Google Drive in the plugin before syncing.');
     if (rejected) await this.options.clearToken(rejected.value);
-    const result = await this.transfer(connection, undefined, (signal) =>
-      this.authorizeVerified(previous.email, false, signal),
-    );
-    if (!result) throw new Error('Reconnect Google Drive in the plugin to continue syncing.');
+    let result: Awaited<ReturnType<GoogleDriveSession['authorizeVerified']>>;
+    try {
+      result = await this.transfer(connection, undefined, (signal) =>
+        this.authorizeVerified(previous.email, false, signal),
+      );
+    } catch (error) {
+      if (error instanceof AccountVerificationError) await this.markNeedsReconnect(previous, connection);
+      throw error;
+    }
+    if (!result) {
+      await this.markNeedsReconnect(previous, connection);
+      throw new Error('Reconnect Google Drive in the plugin to continue syncing.');
+    }
     const { account, token } = result;
     if (account.permissionId !== previous.permissionId) {
+      await this.markNeedsReconnect(previous, connection);
       throw new Error('Google Drive returned a different account. Reconnect in the plugin.');
     }
+    if (previous.needsReconnect && this.isCurrent(connection)) {
+      await this.options.saveAccount({ email: previous.email, permissionId: previous.permissionId });
+    }
     return this.makeAccess(token);
+  }
+
+  /** Records that only an interactive `connect()` can restore this account. */
+  private async markNeedsReconnect(previous: GoogleDriveAccount, connection: AbortSignal): Promise<void> {
+    if (previous.needsReconnect || !this.isCurrent(connection)) return;
+    try {
+      await this.options.saveAccount({ ...previous, needsReconnect: true });
+    } catch {
+      // The sync error still reaches the user; the flag is only a hint for the account page.
+    }
+  }
+
+  private isCurrent(connection: AbortSignal): boolean {
+    return !this.changing && !connection.aborted && !this.options.lifetime.aborted;
   }
 
   private async authorizeVerified(
@@ -186,7 +213,7 @@ export class GoogleDriveSession implements GoogleDriveAPI {
       if (account) return { account, token };
       if (attempt === 0) await this.options.clearToken(token);
     }
-    throw new Error('Google Drive could not verify the account. Reconnect in the plugin.');
+    throw new AccountVerificationError();
   }
 
   private async identify(token: string, signal: AbortSignal): Promise<GoogleDriveAccount | undefined> {
@@ -218,6 +245,16 @@ export class GoogleDriveSession implements GoogleDriveAPI {
   private assertLive(): void {
     assertNotAborted(this.options.lifetime);
   }
+}
+
+class AccountVerificationError extends Error {
+  constructor() {
+    super('Google Drive could not verify the account. Reconnect in the plugin.');
+  }
+}
+
+function toConnection(account: GoogleDriveAccount): GoogleDriveConnection {
+  return account.needsReconnect ? { email: account.email, needsReconnect: true } : { email: account.email };
 }
 
 function assertNotAborted(signal?: AbortSignal | null): void {
