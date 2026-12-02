@@ -48,5 +48,6 @@ yarn-error.*
 /rito-rn/
 
 /plugins/*
+!/plugins/ask-book/
 
 .tmp/

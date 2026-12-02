@@ -96,6 +96,8 @@ export interface SlotProps {
   readonly slotId: string;
   /** Present for panels: closes the drawer that hosts the component. */
   readonly close?: () => void;
+  /** Present for panels: false as soon as the drawer begins to close. */
+  readonly isOpen?: boolean;
 }
 
 export interface RouteProps {

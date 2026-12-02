@@ -1,0 +1,23 @@
+{
+  "name": "@lunar/plugin-ask-book",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Answers questions about an explicitly selected passage in Lunar.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "build": "lunar-plugin build",
+    "dev": "lunar-plugin dev",
+    "pack": "lunar-plugin pack",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "pnpm run typecheck && pnpm run test && lunar-plugin validate"
+  },
+  "devDependencies": {
+    "@umbrae-labs/lunar-plugin-cli": "workspace:*",
+    "@umbrae-labs/lunar-plugin-sdk": "workspace:*",
+    "@types/react": "~19.2.2",
+    "typescript": "~6.0.3",
+    "vitest": "3.2.4"
+  }
+}

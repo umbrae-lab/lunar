@@ -114,6 +114,30 @@ describe('plugin network streams', () => {
     expect(plainFetch).not.toHaveBeenCalled();
   });
 
+  it.each(['request', 'plugin'])('does not send a body with an already aborted %s signal', async (source) => {
+    const request = new AbortController();
+    const plugin = new AbortController();
+    const cancelled = source === 'request' ? request : plugin;
+    cancelled.abort();
+    const fetchImpl = vi.fn();
+    const { stream } = createPluginNetwork(fetchImpl);
+    await expect(
+      stream(
+        'org.example.test',
+        {
+          url: 'https://api.example.com/v1/chat/completions',
+          method: 'POST',
+          body: 'private passage',
+          signal: request.signal,
+          onText: vi.fn(),
+        },
+        plugin.signal,
+        { Authorization: 'Bearer test-key' },
+      ),
+    ).rejects.toMatchObject({ code: 'CANCELLED' });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it('rejects with the error a plugin callback throws', async () => {
     const { stream } = createPluginNetwork(vi.fn(), async () => chunked([new TextEncoder().encode('data')]));
     const failure = new Error('parser failed');

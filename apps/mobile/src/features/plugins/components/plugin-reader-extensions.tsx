@@ -52,12 +52,12 @@ export function createPluginReaderExtensions(host: PluginHost): ReaderExtensionH
             accessibilityLabel: title,
             name: pluginIconSource(panel.icon),
             title,
-            renderContent: ({ close }: { readonly close: () => void }) => (
+            renderContent: ({ close, isOpen }: { readonly close: () => void; readonly isOpen: boolean }) => (
               <PluginSlotView
                 host={host}
                 pluginId={pluginId}
                 componentKey={`reader.panel:${panel.id}`}
-                componentProps={{ slotId: panel.id, close }}
+                componentProps={{ slotId: panel.id, close, isOpen }}
               />
             ),
           };

@@ -39,7 +39,7 @@ export function ExtensionPanel({ panel, isOpen, onOpenChange }: ExtensionPanelPr
             <BottomSheet.Title className="text-xl text-foreground">{panel.title}</BottomSheet.Title>
           </View>
           <PanelScrollView contentContainerClassName="px-5 pb-6">
-            {hasOpened ? panel.renderContent({ close: () => onOpenChange(false) }) : null}
+            {hasOpened ? panel.renderContent({ close: () => onOpenChange(false), isOpen }) : null}
           </PanelScrollView>
         </BottomSheet.Content>
       </BottomSheet.Portal>
