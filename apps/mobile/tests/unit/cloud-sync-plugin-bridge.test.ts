@@ -102,6 +102,13 @@ describe('plugin sync provider bridge', () => {
     registry.replaceAll([{ ...registration }]);
     expect(listener).toHaveBeenCalledTimes(1);
     expect(registry.list()).toBe(second);
+
+    // Gaining an account page is a visible change for the cloud sync screen.
+    const account = { read: async () => ({ state: 'disconnected' as const }), pageId: 'main' };
+    registry.replaceAll([{ ...registration, account }]);
+    expect(listener).toHaveBeenCalledTimes(2);
+    registry.replaceAll([{ ...registration, account: { ...account } }]);
+    expect(listener).toHaveBeenCalledTimes(2);
   });
 
   it('calls a driver factory once for each resolution and preserves that driver for the run', async () => {
@@ -129,11 +136,17 @@ describe('plugin sync provider bridge', () => {
       manifest: manifest({
         id,
         permissions: [{ name: 'sync.provider', reason: 'Provide an account sync backend' }],
-        contributes: { syncProviders: [{ id: 'account', title: 'Account' }] },
+        contributes: {
+          slots: { 'app.route': [{ id: 'account', title: 'Account' }] },
+          syncProviders: [{ id: 'account', title: 'Account' }],
+        },
       }),
     });
     const { host } = createTestHost();
     host.setPlugins([{ plugin: installed, enabled: true }]);
+    expect(host.listSyncProviders()).toEqual([
+      { id: `plugin:${id}:account`, pluginId: id, localProviderId: 'account', title: 'Account', pageId: 'account' },
+    ]);
 
     const firstRun = await host.resolveSyncProvider(id, 'account');
     const secondRun = await host.resolveSyncProvider(id, 'account');

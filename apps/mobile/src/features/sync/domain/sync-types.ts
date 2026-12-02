@@ -62,6 +62,14 @@ export interface SyncProviderAccount {
   readonly pageId?: string;
 }
 
+/** A manual sync was refused because the provider's account cannot authorize it. */
+export class SyncAccountRequiredError extends Error {
+  constructor(readonly state: Exclude<SyncProviderAccountStatus['state'], 'connected'>) {
+    super(state === 'reconnect' ? 'Reconnect the sync account to continue.' : 'Connect a sync account first.');
+    this.name = 'SyncAccountRequiredError';
+  }
+}
+
 export interface ExternalSyncProviderRegistration {
   /** Globally unique id, e.g. `plugin:<pluginId>:<providerId>`. */
   readonly id: string;

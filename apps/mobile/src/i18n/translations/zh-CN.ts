@@ -673,6 +673,22 @@ export const zhCN = {
     phaseBooks: '正在合并阅读记录（{{completed}}/{{total}}）…',
     phaseSessions: '正在合并阅读统计…',
     phaseSettings: '正在同步偏好设置…',
+    account: {
+      label: '同步账户',
+      checking: '正在读取账户…',
+      connected: '已连接',
+      disconnected: '未连接',
+      disconnectedDescription: '连接账户后才能使用此同步源。',
+      needsReconnect: '需要重新连接',
+      needsReconnectDescription: '{{email}} 的授权已失效，重新连接后即可继续同步。',
+      connect: '连接 {{provider}}',
+      reconnect: '重新连接 {{provider}}',
+      manage: '管理账户',
+      connectFirst: '请先连接 {{provider}} 账户',
+      connectRequired: '尚未连接 {{provider}} 账户',
+      reconnectRequired: '{{provider}} 需要重新连接',
+      openPluginHint: '请在下方的插件同步源设置中完成账户连接。',
+    },
   },
 } as const;
 

@@ -20,7 +20,10 @@ import { useMarkInitialContentReady } from '@/hooks/use-mark-initial-content-rea
 import { useTranslation } from '@/i18n';
 import { BUILTIN_S3_PROVIDER_ID, BUILTIN_WEBDAV_PROVIDER_ID, useSyncStore } from '@/stores';
 import { DeviceNameSheet } from '../components/device-name-sheet';
+import { ProviderAccountSummary } from '../components/provider-account-summary';
 import { SyncProviderSheet } from '../components/sync-provider-sheet';
+import { SyncAccountRequiredError, type SyncProviderDescriptor } from '../domain/sync-types';
+import { useSyncProviderAccounts } from '../hooks/use-sync-provider-accounts';
 import {
   readS3Secrets,
   readWebDavPassword,
@@ -101,15 +104,37 @@ export function CloudSyncScreen() {
   }, []);
 
   const activeProvider = providers.find((item) => item.id === activeProviderId) ?? providers[0];
+  const accountStatuses = useSyncProviderAccounts(providers, `${isProviderSheetOpen}:${lastSyncError ?? ''}`);
+  const activeAccount = activeProvider ? accountStatuses.get(activeProvider.id) : undefined;
+
+  const openProviderAccount = useCallback(
+    (provider: SyncProviderDescriptor) => {
+      if (!provider.pluginId) return;
+      const pageId = provider.account?.pageId;
+      router.push(
+        (pageId
+          ? { pathname: '/plugin/[pluginId]/[pageId]', params: { pluginId: provider.pluginId, pageId } }
+          : `/plugins/${encodeURIComponent(provider.pluginId)}`) as Href,
+      );
+    },
+    [router],
+  );
 
   const handleSelectProvider = useCallback(
     (providerId: string) => {
+      const provider = providers.find((item) => item.id === providerId);
+      if (provider?.account && accountStatuses.get(providerId)?.state === 'disconnected') {
+        // A provider without an account cannot sync; send the user to connect it first.
+        toast.show({ variant: 'default', label: t('sync.account.connectFirst', { provider: provider.title }) });
+        openProviderAccount(provider);
+        return;
+      }
       if (providerId !== activeProviderId) {
         setActiveProviderId(providerId);
         clearSyncError();
       }
     },
-    [activeProviderId, clearSyncError, setActiveProviderId],
+    [accountStatuses, activeProviderId, clearSyncError, openProviderAccount, providers, setActiveProviderId, t, toast],
   );
 
   const persistSecretsIfEdited = useCallback(async () => {
@@ -185,19 +210,34 @@ export function CloudSyncScreen() {
         });
       }
     } catch (error) {
+      if (error instanceof SyncAccountRequiredError) {
+        toast.show({
+          variant: 'danger',
+          label: t(error.state === 'reconnect' ? 'sync.account.reconnectRequired' : 'sync.account.connectRequired', {
+            provider: activeProvider?.title ?? '',
+          }),
+          description: t('sync.account.openPluginHint'),
+        });
+        return;
+      }
       toast.show({
         variant: 'danger',
         label: t('sync.syncFailed'),
         description: error instanceof Error ? error.message : undefined,
       });
     }
-  }, [isSyncing, isTesting, persistSecretsIfEdited, runtime, t, toast]);
+  }, [activeProvider?.title, isSyncing, isTesting, persistSecretsIfEdited, runtime, t, toast]);
 
   const statusText = isSyncing
     ? formatProgressLabel(progress, t)
     : lastSyncedAt
       ? t('sync.lastSynced', { time: new Date(lastSyncedAt).toLocaleString() })
       : t('sync.neverSynced');
+  // A provider's raw error is less useful than telling the user which account to fix.
+  const syncErrorText =
+    lastSyncError && activeAccount?.state === 'reconnect'
+      ? t('sync.account.reconnectRequired', { provider: activeProvider?.title ?? '' })
+      : lastSyncError;
 
   return (
     <View
@@ -241,9 +281,9 @@ export function CloudSyncScreen() {
               <View className="flex-1 pr-4">
                 <Label className="text-base font-medium text-foreground">{t('sync.enableSync')}</Label>
                 <Description className="mt-0.5 text-sm leading-5 text-muted">{statusText}</Description>
-                {lastSyncError ? (
+                {syncErrorText ? (
                   <Text className="mt-1 text-xs leading-4 text-danger" numberOfLines={2}>
-                    {lastSyncError}
+                    {syncErrorText}
                   </Text>
                 ) : null}
               </View>
@@ -553,24 +593,44 @@ export function CloudSyncScreen() {
           {activeProvider?.kind === 'plugin' && activeProvider.pluginId ? (
             <View>
               <Text className="mb-2 ml-3 text-sm font-medium text-muted">{t('sync.pluginConfigTitle')}</Text>
-              <View className="gap-3 rounded-3xl bg-surface p-5">
-                <Text className="text-sm leading-5 text-muted">{t('sync.pluginConfigDescription')}</Text>
-                <View className="flex-row gap-3 pt-1">
-                  <Button
-                    className="flex-1"
-                    isDisabled={isTesting || isSyncing}
-                    variant="secondary"
-                    onPress={() => void handleTestConnection()}>
-                    {isTesting ? <Spinner size="sm" /> : null}
-                    <Button.Label>{t('sync.testConnection')}</Button.Label>
+              <View className="gap-4 rounded-3xl bg-surface p-5">
+                {activeProvider.account ? (
+                  <ProviderAccountSummary status={activeAccount} />
+                ) : (
+                  <Text className="text-sm leading-5 text-muted">{t('sync.pluginConfigDescription')}</Text>
+                )}
+                {activeProvider.account && activeAccount && activeAccount.state !== 'connected' ? (
+                  <Button variant="primary" onPress={() => openProviderAccount(activeProvider)}>
+                    <Button.Label>
+                      {t(activeAccount.state === 'reconnect' ? 'sync.account.reconnect' : 'sync.account.connect', {
+                        provider: activeProvider.title,
+                      })}
+                    </Button.Label>
                   </Button>
-                  <Button
-                    className="flex-1"
-                    variant="secondary"
-                    onPress={() => router.push(`/plugins/${encodeURIComponent(activeProvider.pluginId!)}` as Href)}>
-                    <Button.Label>{t('plugins.openSettings')}</Button.Label>
-                  </Button>
-                </View>
+                ) : (
+                  <View className="flex-row gap-3">
+                    <Button
+                      className="flex-1"
+                      isDisabled={isTesting || isSyncing}
+                      variant="secondary"
+                      onPress={() => void handleTestConnection()}>
+                      {isTesting ? <Spinner size="sm" /> : null}
+                      <Button.Label>{t('sync.testConnection')}</Button.Label>
+                    </Button>
+                    <Button
+                      className="flex-1"
+                      variant="secondary"
+                      onPress={() =>
+                        activeProvider.account
+                          ? openProviderAccount(activeProvider)
+                          : router.push(`/plugins/${encodeURIComponent(activeProvider.pluginId!)}` as Href)
+                      }>
+                      <Button.Label>
+                        {activeProvider.account ? t('sync.account.manage') : t('plugins.openSettings')}
+                      </Button.Label>
+                    </Button>
+                  </View>
+                )}
               </View>
             </View>
           ) : null}
@@ -578,6 +638,7 @@ export function CloudSyncScreen() {
       </ScrollView>
 
       <SyncProviderSheet
+        accountStatuses={accountStatuses}
         activeProviderId={activeProviderId}
         isOpen={isProviderSheetOpen}
         providers={providers}

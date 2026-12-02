@@ -9,10 +9,12 @@ import { useCSSVariable } from 'uniwind';
 import { Icon } from '@/components/ui/icon';
 import { useTranslation } from '@/i18n';
 import type { SyncProviderDescriptor } from '../domain/sync-types';
+import type { SyncProviderAccountStatuses } from '../hooks/use-sync-provider-accounts';
 
 interface SyncProviderSheetProps {
   readonly isOpen: boolean;
   readonly providers: readonly SyncProviderDescriptor[];
+  readonly accountStatuses: SyncProviderAccountStatuses;
   readonly activeProviderId: string;
   readonly onSelect: (providerId: string) => void;
   readonly onOpenChange: (isOpen: boolean) => void;
@@ -22,6 +24,7 @@ interface SyncProviderSheetProps {
 export function SyncProviderSheet({
   isOpen,
   providers,
+  accountStatuses,
   activeProviderId,
   onSelect,
   onOpenChange,
@@ -44,12 +47,24 @@ export function SyncProviderSheet({
           <ListGroup className="overflow-hidden rounded-2xl bg-surface dark:bg-surface-secondary">
             {providers.map((provider, index) => {
               const selected = provider.id === activeProviderId;
+              const accountState = provider.account ? accountStatuses.get(provider.id)?.state : undefined;
+              const accountLabel =
+                accountState === 'disconnected'
+                  ? t('sync.account.disconnected')
+                  : accountState === 'reconnect'
+                    ? t('sync.account.needsReconnect')
+                    : undefined;
               return (
                 <View key={provider.id}>
                   {index > 0 ? <Separator className="mx-4 bg-border dark:bg-surface-tertiary/60" /> : null}
                   <ListGroup.Item
                     accessibilityRole="radio"
                     accessibilityState={{ selected }}
+                    accessibilityHint={
+                      accountState === 'disconnected'
+                        ? t('sync.account.connectFirst', { provider: provider.title })
+                        : undefined
+                    }
                     className="min-h-[64px] px-4 py-3.5 active:bg-surface-secondary dark:active:bg-surface-tertiary"
                     onPress={() => {
                       onSelect(provider.id);
@@ -70,6 +85,16 @@ export function SyncProviderSheet({
                         </ListGroup.ItemDescription>
                       ) : null}
                     </ListGroup.ItemContent>
+                    {accountLabel ? (
+                      <Text
+                        className={
+                          accountState === 'reconnect'
+                            ? 'ml-3 text-xs font-medium text-danger'
+                            : 'ml-3 text-xs font-medium text-muted'
+                        }>
+                        {accountLabel}
+                      </Text>
+                    ) : null}
                     {selected ? <Icon name="check" size={18} color={activeColor} /> : null}
                   </ListGroup.Item>
                 </View>
