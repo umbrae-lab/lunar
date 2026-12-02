@@ -1,0 +1,31 @@
+{
+  "manifestVersion": 1,
+  "id": "moe.lunar.google-drive",
+  "name": "%name%",
+  "version": "0.1.0",
+  "sdk": "^0.1.8",
+  "trust": "full",
+  "main": "main.js",
+  "description": "%description%",
+  "author": "Lunar",
+  "license": "AGPL-3.0-only",
+  "icon": "cloud",
+  "defaultLocale": "zh-CN",
+  "dataVersion": 1,
+  "permissions": [
+    { "name": "sync.provider", "reason": "%permission.provider%" },
+    { "name": "sync.googleDrive", "reason": "%permission.drive%" }
+  ],
+  "contributes": {
+    "slots": { "app.route": [{ "id": "main", "title": "%name%", "icon": "cloud" }] },
+    "syncProviders": [
+      {
+        "id": "drive",
+        "title": "%name%",
+        "description": "%provider.description%",
+        "icon": "cloud",
+        "requiresCapability": "sync.googleDrive"
+      }
+    ]
+  }
+}

@@ -39,3 +39,4 @@ export { S3SyncDriver, parseS3ListObjectsV2, signAwsV4Headers } from './provider
 export { getSyncRuntime, type SyncRuntime } from './runtime/sync-runtime';
 export { SyncRuntimeProvider } from './components/sync-runtime-provider';
 export { CloudSyncScreen } from './screens/cloud-sync-screen';
+export { clearGoogleDriveAccount, googleDriveSessionFactory } from './infrastructure/expo-google-drive';

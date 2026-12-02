@@ -6,6 +6,7 @@ import type {
   DownloadHandler,
   DownloadsAPI,
   EnqueueOptions,
+  GoogleDriveAPI,
   HostInfo,
   JsonValue,
   LogAPI,
@@ -69,6 +70,10 @@ export const HOST_CAPABILITIES: Readonly<Record<string, number>> = Object.freeze
   'ui.markdown': 1,
 });
 
+export function pluginHostCapabilities(host: PluginHost): Readonly<Record<string, number>> {
+  return host.deps.googleDrive ? { ...HOST_CAPABILITIES, 'sync.googleDrive': 1 } : HOST_CAPABILITIES;
+}
+
 export const STORAGE_LIMITS = {
   keyLength: 200,
   valueBytes: 256 * 1024,
@@ -118,9 +123,10 @@ export function createPluginContext(host: PluginHost, entry: PluginEntry, genera
     return headers;
   };
 
+  let googleDrive: GoogleDriveAPI | undefined;
   const hostInfo: HostInfo = {
     sdkVersion: SDK_VERSION,
-    capabilities: HOST_CAPABILITIES,
+    capabilities: pluginHostCapabilities(host),
     get appVersion() {
       return host.deps.hostInfo().appVersion;
     },
@@ -302,6 +308,13 @@ export function createPluginContext(host: PluginHost, entry: PluginEntry, genera
     credentials: createPluginCredentials(host, entry, live, trackListener),
 
     services: {
+      get googleDrive() {
+        live();
+        if (!hasPermission(manifest, 'sync.googleDrive') || !hasPermission(manifest, 'sync.provider')) {
+          return undefined;
+        }
+        return (googleDrive ??= host.deps.googleDrive?.(plugin.id, generation.abort.signal));
+      },
       clipboard: {
         async setText(text) {
           live();

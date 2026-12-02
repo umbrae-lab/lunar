@@ -1,0 +1,19 @@
+{
+  "name": "@lunar/plugin-google-drive",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "build": "lunar-plugin build",
+    "pack": "lunar-plugin pack",
+    "typecheck": "tsc --noEmit",
+    "check": "pnpm run typecheck && lunar-plugin validate"
+  },
+  "devDependencies": {
+    "@umbrae-labs/lunar-plugin-cli": "workspace:*",
+    "@umbrae-labs/lunar-plugin-sdk": "workspace:*",
+    "@types/react": "~19.2.2",
+    "typescript": "~6.0.3"
+  }
+}

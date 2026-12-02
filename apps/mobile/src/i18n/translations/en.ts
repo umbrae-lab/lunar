@@ -347,6 +347,7 @@ export const en: TranslationSchema<typeof zhCN> = {
       'reader.decorations': 'Draw marks on the page',
       'library.import': 'Import books into your library',
       'sync.provider': 'Provide a custom cloud sync storage backend',
+      'sync.googleDrive': 'Connect to Google Drive for sync',
       network: 'Connect to any website',
     },
     safeModeTitle: 'Safe mode',

@@ -3,6 +3,7 @@ import type {
   CommandSource,
   ConfirmOptions,
   EpubImport,
+  GoogleDriveAPI,
   HostInfo,
   ImportedLibraryBook,
   JsonValue,
@@ -25,7 +26,7 @@ import type {
 import { LunarPluginError, pluginErrorMessage } from '../domain/plugin-error';
 import type { PluginDownloadFiles, PluginDownloadRepository } from '../repositories/plugin-download-repository';
 import type { PluginStorageRepository } from '../repositories/plugin-repository';
-import { createMigrationContext, createPluginContext } from './plugin-context';
+import { createMigrationContext, createPluginContext, pluginHostCapabilities } from './plugin-context';
 import { credentialHeaders, type PluginCredentialAccess } from './plugin-credentials';
 import { PluginDownloadQueue, type HostDownload } from './plugin-download-queue';
 import { PluginGeneration } from './plugin-generation';
@@ -91,6 +92,7 @@ export interface PluginHostDependencies {
   readonly storage: PluginStorageRepository;
   readonly network: PluginNetwork;
   readonly credentials: PluginCredentialAccess;
+  readonly googleDrive?: (pluginId: string, lifetime: AbortSignal) => GoogleDriveAPI;
   readonly library: PluginLibrary;
   readonly downloads: PluginDownloadAccess;
   readonly clipboard: (text: string) => Promise<void>;
@@ -656,10 +658,12 @@ export class PluginHost {
       readonly description?: string;
       readonly icon?: PluginSyncProviderContribution['icon'];
     }[] = [];
+    const capabilities = pluginHostCapabilities(this);
     for (const entry of this.orderedEntries()) {
       if (!entry.enabled) continue;
       const pluginId = entry.plugin.id;
       for (const item of entry.plugin.manifest.contributes.syncProviders) {
+        if (item.requiresCapability && !Object.hasOwn(capabilities, item.requiresCapability)) continue;
         result.push({
           id: `plugin:${pluginId}:${item.id}`,
           pluginId,

@@ -632,6 +632,23 @@ export interface SyncAPI {
 
 export interface HostServicesAPI {
   readonly clipboard: { setText(text: string): Promise<void> };
+  /** Available on supported Android devices to plugins with the `sync.googleDrive` permission. */
+  readonly googleDrive?: GoogleDriveAPI;
+}
+
+export interface GoogleDriveConnection {
+  readonly email: string;
+}
+
+export interface GoogleDriveAPI {
+  /** Returns the locally connected account without prompting for authorization. */
+  getConnection(): Promise<GoogleDriveConnection | undefined>;
+  /** Opens Google authorization when needed. Resolves to undefined when the user cancels. */
+  connect(): Promise<GoogleDriveConnection | undefined>;
+  /** Revokes Drive app data authorization and removes the local connection. */
+  disconnect(): Promise<void>;
+  /** Storage in the connected account's Drive app data folder. */
+  readonly storage: SyncStorageDriver;
 }
 
 export interface I18nAPI {
